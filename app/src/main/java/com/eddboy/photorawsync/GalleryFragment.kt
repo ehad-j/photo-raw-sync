@@ -42,8 +42,15 @@ class GalleryFragment : Fragment(R.layout.screen_gallery) {
         val galleryImages = GalleryImages(requireContext().applicationContext)
         val grid = view.requireViewById<RecyclerView>(R.id.gallery_grid)
         val layout = GridLayoutManager(requireContext(), 1)
-        val thumbnails = ThumbnailAdapter(scope, galleryImages) { photo ->
-            listedFolder?.let { startActivity(ImageViewerActivity.intent(host, it.uri, photo.primary.uri)) }
+        val thumbnails = ThumbnailAdapter(scope, galleryImages) { item ->
+            listedFolder?.let { folder ->
+                val intent = if (item.primary.isVideo) {
+                    VideoViewerActivity.intent(host, item.primary)
+                } else {
+                    ImageViewerActivity.intent(host, folder.uri, item.primary.uri)
+                }
+                startActivity(intent)
+            }
         }
         viewScope = scope
         images = galleryImages
@@ -150,8 +157,8 @@ class GalleryThumbnailView @JvmOverloads constructor(
 private class ThumbnailAdapter(
     private val scope: CoroutineScope,
     private val images: GalleryImages,
-    private val open: (GalleryPhoto) -> Unit
-) : ListAdapter<GalleryPhoto, ThumbnailAdapter.Tile>(PhotoDiff) {
+    private val open: (GalleryItem) -> Unit
+) : ListAdapter<GalleryItem, ThumbnailAdapter.Tile>(ItemDiff) {
     init {
         stateRestorationPolicy = StateRestorationPolicy.PREVENT_WHEN_EMPTY
     }
@@ -165,8 +172,13 @@ private class ThumbnailAdapter(
         val context = holder.itemView.context
         val format = formatLabel(context, photo)
         holder.format.text = format
-        holder.itemView.contentDescription =
-            context.getString(R.string.gallery_thumbnail_description, photo.primary.name, format)
+        holder.play.isVisible = photo.primary.isVideo
+        val description = if (photo.primary.isVideo) {
+            R.string.gallery_video_description
+        } else {
+            R.string.gallery_thumbnail_description
+        }
+        holder.itemView.contentDescription = context.getString(description, photo.primary.name, format)
         holder.image.scaleType = ImageView.ScaleType.CENTER
         holder.image.setImageResource(R.drawable.ic_photo_placeholder)
         holder.itemView.setOnClickListener { open(photo) }
@@ -185,7 +197,7 @@ private class ThumbnailAdapter(
         super.onViewRecycled(holder)
     }
 
-    private fun formatLabel(context: Context, photo: GalleryPhoto): String = when {
+    private fun formatLabel(context: Context, photo: GalleryItem): String = when {
         photo.rawAlternative != null -> context.getString(R.string.gallery_format_pair)
         photo.primary.isRaw -> context.getString(R.string.viewer_raw)
         photo.primary.isJpeg || photo.primary.mime == "image/jpeg" -> context.getString(R.string.viewer_jpeg)
@@ -197,15 +209,16 @@ private class ThumbnailAdapter(
 
     class Tile(view: View) : RecyclerView.ViewHolder(view) {
         val image: ImageView = view.requireViewById(R.id.gallery_thumbnail)
+        val play: View = view.requireViewById(R.id.gallery_video_play)
         val format: TextView = view.requireViewById(R.id.gallery_format)
         var load: Job? = null
     }
 
-    private object PhotoDiff : DiffUtil.ItemCallback<GalleryPhoto>() {
-        override fun areItemsTheSame(oldItem: GalleryPhoto, newItem: GalleryPhoto): Boolean =
+    private object ItemDiff : DiffUtil.ItemCallback<GalleryItem>() {
+        override fun areItemsTheSame(oldItem: GalleryItem, newItem: GalleryItem): Boolean =
             oldItem.primary.uri == newItem.primary.uri
 
-        override fun areContentsTheSame(oldItem: GalleryPhoto, newItem: GalleryPhoto): Boolean =
+        override fun areContentsTheSame(oldItem: GalleryItem, newItem: GalleryItem): Boolean =
             oldItem == newItem
     }
 }

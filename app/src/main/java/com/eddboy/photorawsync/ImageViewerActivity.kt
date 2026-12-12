@@ -68,7 +68,7 @@ class ImageViewerActivity : AppCompatActivity() {
         val images = GalleryImages(applicationContext)
         scope.launch {
             val photos = try {
-                images.list(folder)
+                images.list(folder).filterNot { it.primary.isVideo }
             } catch (_: IOException) {
                 showMessage(R.string.gallery_folder_unavailable)
                 return@launch
@@ -125,7 +125,7 @@ class ImageViewerActivity : AppCompatActivity() {
         }
     }
 
-    private fun showPhoto(photos: List<GalleryPhoto>, position: Int) {
+    private fun showPhoto(photos: List<GalleryItem>, position: Int) {
         val photo = photos[position]
         val version = photo.variant(preferRaw)
         currentPhoto = version.uri
@@ -199,7 +199,7 @@ class ImageViewerActivity : AppCompatActivity() {
 }
 
 private class ViewerAdapter(
-    private val photos: List<GalleryPhoto>,
+    private val photos: List<GalleryItem>,
     private val images: GalleryImages,
     private val scope: CoroutineScope,
     private val prefersRaw: () -> Boolean,

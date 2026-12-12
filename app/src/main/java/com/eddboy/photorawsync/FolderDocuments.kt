@@ -50,18 +50,19 @@ internal data class MediaDocument(
 
     val isRaw get() = extension in RAW_EXTENSIONS
     val isJpeg get() = extension == "jpg" || extension == "jpeg"
+    val isVideo get() = mime.startsWith("video/") || extension in VIDEO_EXTENSIONS
     val isTemporary get() = name.startsWith(IMPORT_STAGING_PREFIX) || MEDIA_STORE_TEMP_NAME.matches(name)
 
-    fun isMedia(): Boolean = mime.startsWith("image/") || mime.startsWith("video/") ||
-        extension in CAMERA_EXTENSIONS
+    fun isMedia(): Boolean = mime.startsWith("image/") || isVideo || extension in CAMERA_IMAGE_EXTENSIONS
 
-    fun isGalleryImage(): Boolean = mime != Document.MIME_TYPE_DIR && !isTemporary &&
-        (mime.startsWith("image/") || extension in PHOTO_EXTENSIONS || isRaw)
+    fun isGalleryMedia(): Boolean = mime != Document.MIME_TYPE_DIR && !isTemporary &&
+        (isVideo || mime.startsWith("image/") || extension in PHOTO_EXTENSIONS || isRaw)
 
     companion object {
         private val PHOTO_EXTENSIONS = setOf("jpg", "jpeg", "heic", "heif", "png", "webp", "gif", "bmp", "avif")
         private val RAW_EXTENSIONS = setOf("raf", "dng", "arw", "cr2", "cr3", "nef", "nrw", "rw2", "orf", "pef", "srw")
-        private val CAMERA_EXTENSIONS = setOf("raf", "jpg", "jpeg", "heif", "heic", "mov", "mp4")
+        private val CAMERA_IMAGE_EXTENSIONS = setOf("raf", "jpg", "jpeg", "heif", "heic")
+        private val VIDEO_EXTENSIONS = setOf("mov", "mp4")
         // A provider can list MediaStore trash and pending files beside the active copies.
         private val MEDIA_STORE_TEMP_NAME = Regex("""\.(pending|trashed)-\d+-.+""", RegexOption.IGNORE_CASE)
     }

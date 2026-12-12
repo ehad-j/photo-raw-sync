@@ -3,7 +3,7 @@ package com.eddboy.photorawsync
 import android.net.Uri
 import java.util.Locale
 
-internal data class GalleryPhoto(
+internal data class GalleryItem(
     val primary: MediaDocument,
     val rawAlternative: MediaDocument? = null
 ) {
@@ -16,7 +16,7 @@ internal data class GalleryPhoto(
     fun contains(uri: Uri): Boolean = primary.uri == uri || rawAlternative?.uri == uri
 }
 
-internal fun groupGalleryPhotos(documents: List<MediaDocument>): List<GalleryPhoto> =
+internal fun groupGalleryItems(documents: List<MediaDocument>): List<GalleryItem> =
     documents.groupBy { it.name.substringBeforeLast('.').lowercase(Locale.ROOT) }
         .values
         .flatMap { files ->
@@ -24,13 +24,13 @@ internal fun groupGalleryPhotos(documents: List<MediaDocument>): List<GalleryPho
             val jpeg = files.singleOrNull(MediaDocument::isJpeg)
             val raw = files.singleOrNull(MediaDocument::isRaw)
             if (jpeg == null || raw == null) {
-                files.map { GalleryPhoto(it) }
+                files.map { GalleryItem(it) }
             } else {
                 files.filterNot { it == raw }.map { file ->
-                    GalleryPhoto(file, if (file == jpeg) raw else null)
+                    GalleryItem(file, if (file == jpeg) raw else null)
                 }
             }
         }
-        .sortedWith(compareByDescending<GalleryPhoto> { it.modified }
+        .sortedWith(compareByDescending<GalleryItem> { it.modified }
             .thenBy { it.primary.name }
             .thenBy { it.primary.uri.toString() })

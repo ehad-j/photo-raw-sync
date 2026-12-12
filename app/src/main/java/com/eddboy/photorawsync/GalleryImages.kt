@@ -4,6 +4,7 @@ import android.app.ActivityManager
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.util.LruCache
@@ -15,7 +16,7 @@ import kotlinx.coroutines.withContext
 import java.io.IOException
 import kotlin.math.roundToInt
 
-internal class GalleryImages(context: Context) {
+internal class GalleryImages(private val context: Context) {
     private val resolver = context.contentResolver
     private val documents = FolderDocuments(resolver)
     private val fullResolutionByteLimit =
@@ -24,15 +25,31 @@ internal class GalleryImages(context: Context) {
         override fun sizeOf(key: MediaDocument, value: Bitmap): Int = value.allocationByteCount
     }
 
-    suspend fun list(folder: Uri): List<GalleryPhoto> = withContext(Dispatchers.IO) {
-        groupGalleryPhotos(documents.children(folder).filter(MediaDocument::isGalleryImage))
+    suspend fun list(folder: Uri): List<GalleryItem> = withContext(Dispatchers.IO) {
+        groupGalleryItems(documents.children(folder).filter(MediaDocument::isGalleryMedia))
     }
 
-    suspend fun thumbnail(photo: MediaDocument): Bitmap? = withContext(Dispatchers.IO) {
-        thumbnails.get(photo) ?: thumbnailSlots.withPermit {
-            decode(photo, THUMBNAIL_EDGE)?.also { thumbnails.put(photo, it) }
+    suspend fun thumbnail(media: MediaDocument): Bitmap? = withContext(Dispatchers.IO) {
+        thumbnails.get(media) ?: thumbnailSlots.withPermit {
+            val bitmap = if (media.isVideo) videoThumbnail(media.uri) else decode(media, THUMBNAIL_EDGE)
+            bitmap?.also { thumbnails.put(media, it) }
         }
     }
+
+    private fun videoThumbnail(uri: Uri): Bitmap? =
+        providerPreview(uri, THUMBNAIL_EDGE) ?: try {
+            MediaMetadataRetriever().use { retriever ->
+                retriever.setDataSource(context, uri)
+                retriever.getScaledFrameAtTime(
+                    -1, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, THUMBNAIL_EDGE, THUMBNAIL_EDGE
+                )
+            }
+        } catch (_: IOException) {
+            null
+        } catch (_: RuntimeException) {
+            // MediaMetadataRetriever can reject inaccessible files or unsupported codecs.
+            null
+        }
 
     suspend fun preview(photo: MediaDocument): Bitmap? = withContext(Dispatchers.IO) {
         previewSlot.withPermit { decode(photo, PREVIEW_EDGE) }

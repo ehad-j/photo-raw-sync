@@ -9,11 +9,14 @@
     <string name="gallery_format_pair">JPEG + RAW</string>
     <string name="gallery_format_image">Image</string>
     <string name="gallery_thumbnail_description">%1$s, %2$s</string>
-    <string name="gallery_loading">Loading photos</string>
-    <string name="gallery_choose_folder">Choose a phone folder to see your photos.</string>
-    <string name="gallery_empty">No photos in this folder yet.</string>
+    <string name="gallery_video_description">Play %1$s, %2$s</string>
+    <string name="gallery_loading">Loading previews</string>
+    <string name="gallery_choose_folder">Choose a phone folder to see your photos and videos.</string>
+    <string name="gallery_empty">No photos or videos in this folder yet.</string>
     <string name="gallery_folder_unavailable">Couldn’t read this folder. Choose it again to grant access.</string>
     <string name="viewer_back">Back to gallery</string>
+    <string name="viewer_video_unavailable">This video couldn’t be played.</string>
+    <string name="viewer_video_unsupported">This video format or resolution exceeds the device’s playback capabilities.</string>
     <string name="viewer_jpeg">JPEG</string>
     <string name="viewer_raw">RAW</string>
     <string name="viewer_hq">HQ</string>

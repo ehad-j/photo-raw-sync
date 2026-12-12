@@ -16,6 +16,11 @@
             android:theme="@style/Theme.PhotoRawSync.Viewer" />
 
         <activity
+            android:name=".VideoViewerActivity"
+            android:exported="false"
+            android:theme="@style/Theme.PhotoRawSync.Viewer" />
+
+        <activity
             android:name=".MainActivity"
             android:exported="true">
             <intent-filter>

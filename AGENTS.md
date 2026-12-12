@@ -2,7 +2,7 @@
 
 ## Project context
 
-PhotoRawSync is a single-module Android app that copies original photos and videos from a camera card or an approved source folder into a phone folder. Sync runs when the user taps **Sync**. The built-in **Gallery** tab shows photos from the selected destination. Deletion currently happens in Android Files or another gallery app. In-app ratings are planned. See [README.md](README.md) for the user-facing workflow.
+PhotoRawSync is a single-module Android app that copies original photos and videos from a camera card or an approved source folder into a phone folder. Sync runs when the user taps **Sync**. The built-in **Gallery** tab shows photos and videos from the selected destination. Deletion currently happens in Android Files or another gallery app. In-app ratings are planned. See [README.md](README.md) for the user-facing workflow.
 
 The app uses Kotlin, Android Views and XML, AppCompat, Material 3, and coroutines. The module is `:app` and the package is `com.eddboy.photorawsync`. [app/build.gradle.kts](app/build.gradle.kts) defines Android 10 as the minimum (`minSdk 29`) and currently compiles against and targets SDK 37. Dependencies are in [gradle/libs.versions.toml](gradle/libs.versions.toml).
 
@@ -14,9 +14,10 @@ Production Kotlin files are under `app/src/main/java/com/eddboy/photorawsync/`.
 - `SyncViewModel.kt` owns screen state and runs sync and history operations on the IO dispatcher. It stores folder selections, source mode, and the **Skip deleted files** preference in `folders`.
 - `CameraCards.kt` lists mounted removable storage, creates the device folder picker intent, and stores approved folders per card in `camera_cards`.
 - `MediaImporter.kt` scans source trees, copies media, checks for duplicates, and recovers interrupted imports. `FolderDocuments.kt` holds shared Storage Access Framework queries and media filtering.
-- `GalleryFragment.kt` binds the width-adaptive grid, square tiles, and format labels. `GalleryPhoto.kt` defines how JPEG and RAW versions share a tile and a viewer page.
-- `GalleryImages.kt` lists destination photos and decodes thumbnails and viewer images off the main thread. `RafPreview.kt` validates and reads the embedded JPEG byte range from a seekable RAF.
+- `GalleryFragment.kt` binds the width-adaptive grid, square tiles, and format labels. `GalleryItem.kt` defines grid items and how JPEG and RAW versions share a tile and a viewer page.
+- `GalleryImages.kt` lists destination media and decodes thumbnails and viewer images off the main thread. `RafPreview.kt` validates and reads the embedded JPEG byte range from a seekable RAF.
 - `ImageViewerActivity.kt` controls paging, fullscreen, format selection, and HQ. `ZoomablePhotoView.kt` handles zoom, pan, and the handoff to the pager at the edge of an image.
+- `VideoViewerActivity.kt` plays destination video URIs with Media3 and releases the player when the activity stops.
 - `ImportHistory.kt` manages the SQLite copy journal in `import_history.db`.
 - `SyncSettingsDialog.kt` contains the deleted-files switch and history-clear confirmation. The home and Settings layouts are in `app/src/main/res/layout/`.
 
@@ -32,8 +33,8 @@ Production Kotlin files are under `app/src/main/java/com/eddboy/photorawsync/`.
 
 ## Gallery and viewer behavior
 
-- The Gallery lists active photos directly in the selected destination. The grid and pager share the same list. Matching uses a case-insensitive filename stem and requires exactly one JPEG and one RAW. Ambiguous files each get their own tile. Pairs use the JPEG as the grid thumbnail and sort by the newer of the two files' modification times.
-- Square grid tiles use center crop. The longest decoded edge is capped at 640 px for thumbnails and 2,560 px in the standard viewer. JPEG thumbnails come from the original JPEG because Android's provider can supply an embedded thumbnail with black padding. RAF previews use the larger embedded JPEG when available. Android's preview APIs cover other supported formats and fallback cases.
+- The Gallery lists active photos and videos directly in the selected destination. Videos get their own grid tiles and open in the video player. The photo pager uses the photo entries from the same list. Matching uses a case-insensitive filename stem and requires exactly one JPEG and one RAW. Ambiguous files each get their own tile. Pairs use the JPEG as the grid thumbnail and sort by the newer of the two files' modification times.
+- Square grid tiles use center crop. The longest decoded edge is capped at 640 px for thumbnails and 2,560 px in the standard viewer. JPEG thumbnails come from the original JPEG because Android's provider can supply an embedded thumbnail with black padding. RAF previews use the larger embedded JPEG when available. Android's preview APIs cover other supported formats and fallback cases. Video thumbnails use the storage provider or a scaled frame extracted with MediaMetadataRetriever.
 - Thumbnails use a 16 MiB memory cache and a separate decode limit from the viewer. Standard and HQ viewer decodes share one permit. HQ uses the original JPEG or embedded RAF preview at its native resolution within the viewer's memory budget. If HQ is unavailable, the viewer returns to the standard preview.
 - The JPEG or RAW preference carries across paired pages. A single tap toggles the viewer controls and system bars, and the fullscreen state persists across swipes. HQ applies to the current page, preserves zoom when swapping resolutions, and resets when a different page is selected.
 
@@ -51,6 +52,7 @@ Run the Gradle wrapper from the project root. Use `.\gradlew.bat` on Windows. Th
 - `MediaImporterTest` covers deletion tracking, restoring missing media, duplicate and filename handling, migration of the import journal, Gallery file filtering, and JPEG/RAW pairing. It runs on the host with Robolectric at API 29.
 - `RafPreviewTest` covers reading the embedded JPEG range from a large RAF and rejecting invalid ranges.
 - Check the Gallery and viewer at Fold cover and inner widths with real camera files. Real camera files exposed black padding in provider thumbnails during testing. Exercise paired and standalone files, fullscreen paging, and HQ reset between pages.
+- Check video visibility and playback separately. The Fold emulator rejected a 3840 × 2880 10-bit HEVC clip at decode time, so use a compatible H.264 sample to verify playback controls there.
 - A virtual SD card can exercise detection, the Android picker, and saved grants on an emulator. Use a physical phone and reader to verify hardware compatibility.
 
 ## Planned culling features

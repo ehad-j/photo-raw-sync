@@ -131,14 +131,17 @@ class MediaImporterTest {
     }
 
     @Test
-    fun galleryListsOnlyLivePhotosInTheSelectedPhoneFolder() = runBlocking {
+    fun galleryListsOnlyLiveMediaInTheSelectedPhoneFolder() = runBlocking {
         val context = RuntimeEnvironment.getApplication()
         val phone = files.newFolder("phone")
         val older = phone.resolve("older.JPG").apply { writeText("jpeg bytes") }
         val newer = phone.resolve("newer.RAF").apply { writeText("raw bytes") }
         assertTrue(older.setLastModified(1_700_000_000_000))
         assertTrue(newer.setLastModified(1_700_000_001_000))
-        phone.resolve("video.MOV").writeText("video bytes")
+        val clip = phone.resolve("clip.MP4").apply { writeText("video bytes") }
+        assertTrue(clip.setLastModified(1_700_000_002_000))
+        phone.resolve(".pending-1900000000-clip.MOV").writeText("pending video")
+        phone.resolve("notes.txt").writeText("other file")
         phone.resolve(".trashed-1900000000-removed.JPG").writeText("trash")
         phone.resolve(".pending-1900000000-pending.JPG").writeText("pending")
         phone.resolve(".photorawsync-test.part").writeText("incomplete")
@@ -148,7 +151,8 @@ class MediaImporterTest {
 
         val destination = DocumentsContract.buildTreeDocumentUri(AUTHORITY, "phone")
         val gallery = GalleryImages(context).list(destination)
-        assertEquals(listOf("newer.RAF", "older.JPG"), gallery.map { it.primary.name })
+        assertEquals(listOf("clip.MP4", "newer.RAF", "older.JPG"), gallery.map { it.primary.name })
+        assertEquals(listOf("clip.MP4"), gallery.filter { it.primary.isVideo }.map { it.primary.name })
     }
 
     @Test
