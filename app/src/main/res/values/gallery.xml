@@ -6,6 +6,11 @@
     </style>
 
     <string name="gallery_tab">Gallery</string>
+    <string name="gallery_filter_all">All</string>
+    <string name="gallery_filter_photos">Photos</string>
+    <string name="gallery_filter_videos">Videos</string>
+    <string name="gallery_empty_photos">No photos in this folder yet.</string>
+    <string name="gallery_empty_videos">No videos in this folder yet.</string>
     <string name="gallery_format_pair">JPEG + RAW</string>
     <string name="gallery_format_image">Image</string>
     <string name="gallery_thumbnail_description">%1$s, %2$s</string>

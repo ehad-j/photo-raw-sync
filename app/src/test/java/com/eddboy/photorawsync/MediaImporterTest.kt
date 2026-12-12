@@ -152,7 +152,9 @@ class MediaImporterTest {
         val destination = DocumentsContract.buildTreeDocumentUri(AUTHORITY, "phone")
         val gallery = GalleryImages(context).list(destination)
         assertEquals(listOf("clip.MP4", "newer.RAF", "older.JPG"), gallery.map { it.primary.name })
-        assertEquals(listOf("clip.MP4"), gallery.filter { it.primary.isVideo }.map { it.primary.name })
+        assertEquals(gallery, GalleryFilter.ALL.applyTo(gallery))
+        assertEquals(listOf("newer.RAF", "older.JPG"), GalleryFilter.PHOTOS.applyTo(gallery).map { it.primary.name })
+        assertEquals(listOf("clip.MP4"), GalleryFilter.VIDEOS.applyTo(gallery).map { it.primary.name })
     }
 
     @Test
@@ -174,6 +176,7 @@ class MediaImporterTest {
         val paired = images.list(destination)
 
         assertEquals(3, paired.size)
+        assertEquals(paired, GalleryFilter.PHOTOS.applyTo(paired))
         assertEquals(pairs.toMap(), paired.associate { it.variant(false).name to it.variant(true).name })
         assertTrue(paired.all { it.contains(it.variant(true).uri) })
 

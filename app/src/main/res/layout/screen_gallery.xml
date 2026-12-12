@@ -14,6 +14,23 @@
         app:layout_constraintTop_toTopOf="parent"
         app:layout_constraintWidth_max="1080dp">
 
+        <HorizontalScrollView
+            android:id="@+id/gallery_filter_scroll"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:fillViewport="true"
+            android:paddingHorizontal="8dp"
+            android:scrollbars="horizontal">
+
+            <LinearLayout
+                android:id="@+id/gallery_filters"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:gravity="center_horizontal"
+                android:orientation="horizontal" />
+        </HorizontalScrollView>
+
         <TextView
             android:id="@+id/gallery_folder"
             android:layout_width="match_parent"

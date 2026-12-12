@@ -26,6 +26,7 @@ PhotoRawSync imports files Android identifies as photos or videos. It also recog
 
 ### Gallery and viewer
 
+- Use **All**, **Photos**, or **Videos** below the Gallery tab to filter the grid.
 - The Gallery shows square, center-cropped thumbnails with format labels such as **JPEG**, **RAW**, and **JPEG + RAW**. A single JPEG and RAW with the same filename before the extension share one tile, which uses the JPEG as its thumbnail. Ambiguous matches appear as separate tiles.
 - Open a photo and use **JPEG | RAW** to switch versions when both are available. Swipe to browse, pinch or double-tap to zoom, and drag to pan when zoomed. A single tap hides or restores the viewer controls and system bars. The controls stay hidden as you swipe.
 - Tap **HQ** in the top right to load a JPEG at full resolution or an embedded RAF preview at its original size. HQ keeps your zoom and turns off when you change photos. Other RAW previews depend on Android and the storage provider.

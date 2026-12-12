@@ -9,6 +9,7 @@ import android.view.ViewGroup
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.view.isVisible
 import androidx.fragment.app.Fragment
@@ -17,6 +18,7 @@ import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
+import com.google.android.material.button.MaterialButton
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -35,6 +37,13 @@ class GalleryFragment : Fragment(R.layout.screen_gallery) {
     private var images: GalleryImages? = null
     private var adapter: ThumbnailAdapter? = null
     private var listedFolder: SelectedFolder? = null
+    private var loadedItems: List<GalleryItem>? = null
+    private var activeFilter = GalleryFilter.ALL
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        activeFilter = GalleryFilter.fromName(savedInstanceState?.getString(SELECTED_FILTER))
+    }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         val host = requireActivity() as MainActivity
@@ -47,7 +56,7 @@ class GalleryFragment : Fragment(R.layout.screen_gallery) {
                 val intent = if (item.primary.isVideo) {
                     VideoViewerActivity.intent(host, item.primary)
                 } else {
-                    ImageViewerActivity.intent(host, folder.uri, item.primary.uri)
+                    ImageViewerActivity.intent(host, folder.uri, item.primary.uri, activeFilter)
                 }
                 startActivity(intent)
             }
@@ -57,6 +66,7 @@ class GalleryFragment : Fragment(R.layout.screen_gallery) {
         adapter = thumbnails
         grid.layoutManager = layout
         grid.adapter = thumbnails
+        bindFilters(view.requireViewById(R.id.gallery_filters), grid)
         grid.addOnLayoutChangeListener { _, left, _, right, _, oldLeft, _, oldRight, _ ->
             if (right - left != oldRight - oldLeft) {
                 val space = right - left - grid.paddingLeft - grid.paddingRight
@@ -67,6 +77,33 @@ class GalleryFragment : Fragment(R.layout.screen_gallery) {
         view.requireViewById<Button>(R.id.gallery_choose_folder).setOnClickListener {
             host.chooseGalleryFolder()
         }
+    }
+
+    private fun bindFilters(row: LinearLayout, grid: RecyclerView) {
+        val buttons = GalleryFilter.entries.associateWith { filter ->
+            (layoutInflater.inflate(R.layout.item_gallery_filter, row, false) as MaterialButton).apply {
+                setText(filter.label)
+                isChecked = filter == activeFilter
+                row.addView(this)
+            }
+        }
+
+        buttons.forEach { (filter, button) ->
+            button.setOnClickListener {
+                if (filter != activeFilter) {
+                    buttons.getValue(activeFilter).isChecked = false
+                    activeFilter = filter
+                    button.isChecked = true
+                    renderItems()
+                    grid.scrollToPosition(0)
+                }
+            }
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(SELECTED_FILTER, activeFilter.name)
     }
 
     override fun onResume() {
@@ -92,29 +129,28 @@ class GalleryFragment : Fragment(R.layout.screen_gallery) {
         adapter = null
         images = null
         listedFolder = null
+        loadedItems = null
         super.onDestroyView()
     }
 
     private suspend fun showFolder(folder: SelectedFolder?) {
         val view = requireView()
         val title = view.requireViewById<TextView>(R.id.gallery_folder)
-        val grid = view.requireViewById<RecyclerView>(R.id.gallery_grid)
-        val thumbnails = requireNotNull(adapter)
         title.isVisible = folder != null
         title.text = folder?.name
 
         if (folder != listedFolder) {
             listedFolder = null
-            thumbnails.submitList(emptyList())
-            grid.isVisible = false
+            loadedItems = null
+            renderItems()
         }
         if (folder == null) {
             showStatus(R.string.gallery_choose_folder, offerPicker = true)
             return
         }
 
-        if (!grid.isVisible) showStatus(loading = true)
-        val photos = try {
+        if (loadedItems == null) showStatus(loading = true)
+        val items = try {
             requireNotNull(images).list(folder.uri)
         } catch (_: IOException) {
             null
@@ -122,14 +158,17 @@ class GalleryFragment : Fragment(R.layout.screen_gallery) {
             null
         }
 
-        listedFolder = folder.takeIf { photos != null }
-        thumbnails.submitList(photos.orEmpty())
-        grid.isVisible = !photos.isNullOrEmpty()
-        when {
-            photos == null -> showStatus(R.string.gallery_folder_unavailable, offerPicker = true)
-            photos.isEmpty() -> showStatus(R.string.gallery_empty)
-            else -> showStatus()
-        }
+        listedFolder = folder.takeIf { items != null }
+        loadedItems = items
+        renderItems()
+        if (items == null) showStatus(R.string.gallery_folder_unavailable, offerPicker = true)
+    }
+
+    private fun renderItems() {
+        val items = loadedItems?.let(activeFilter::applyTo)
+        requireNotNull(adapter).submitList(items.orEmpty())
+        requireView().requireViewById<RecyclerView>(R.id.gallery_grid).isVisible = !items.isNullOrEmpty()
+        if (items != null) showStatus(if (items.isEmpty()) activeFilter.emptyMessage else null)
     }
 
     private fun showStatus(message: Int? = null, loading: Boolean = false, offerPicker: Boolean = false) {
@@ -141,6 +180,10 @@ class GalleryFragment : Fragment(R.layout.screen_gallery) {
             isVisible = message != null
             if (message != null) setText(message)
         }
+    }
+
+    companion object {
+        private const val SELECTED_FILTER = "selected_gallery_filter"
     }
 }
 

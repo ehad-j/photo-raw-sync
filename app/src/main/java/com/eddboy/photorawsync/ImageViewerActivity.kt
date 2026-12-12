@@ -68,7 +68,8 @@ class ImageViewerActivity : AppCompatActivity() {
         val images = GalleryImages(applicationContext)
         scope.launch {
             val photos = try {
-                images.list(folder).filterNot { it.primary.isVideo }
+                val filter = GalleryFilter.fromName(intent.getStringExtra(FILTER))
+                filter.applyTo(images.list(folder)).filterNot { it.primary.isVideo }
             } catch (_: IOException) {
                 showMessage(R.string.gallery_folder_unavailable)
                 return@launch
@@ -188,13 +189,17 @@ class ImageViewerActivity : AppCompatActivity() {
 
     companion object {
         private const val FOLDER = "destination_folder"
+        private const val FILTER = "gallery_filter"
         private const val CURRENT_PHOTO = "current_photo"
         private const val CONTROLS_VISIBLE = "controls_visible"
         private const val PREFER_RAW = "prefer_raw"
         private const val HIGH_QUALITY = "high_quality"
 
-        internal fun intent(context: Context, folder: Uri, photo: Uri): Intent =
-            Intent(context, ImageViewerActivity::class.java).putExtra(FOLDER, folder).setData(photo)
+        internal fun intent(context: Context, folder: Uri, photo: Uri, filter: GalleryFilter): Intent =
+            Intent(context, ImageViewerActivity::class.java)
+                .putExtra(FOLDER, folder)
+                .putExtra(FILTER, filter.name)
+                .setData(photo)
     }
 }
 
