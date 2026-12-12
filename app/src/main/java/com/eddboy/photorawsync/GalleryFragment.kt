@@ -53,12 +53,7 @@ class GalleryFragment : Fragment(R.layout.screen_gallery) {
         val layout = GridLayoutManager(requireContext(), 1)
         val thumbnails = ThumbnailAdapter(scope, galleryImages) { item ->
             listedFolder?.let { folder ->
-                val intent = if (item.primary.isVideo) {
-                    VideoViewerActivity.intent(host, item.primary)
-                } else {
-                    ImageViewerActivity.intent(host, folder.uri, item.primary.uri, activeFilter)
-                }
-                startActivity(intent)
+                startActivity(ImageViewerActivity.intent(host, folder.uri, item.primary.uri, activeFilter))
             }
         }
         viewScope = scope

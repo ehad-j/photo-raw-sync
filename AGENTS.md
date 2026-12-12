@@ -16,8 +16,8 @@ Production Kotlin files are under `app/src/main/java/com/eddboy/photorawsync/`.
 - `MediaImporter.kt` scans source trees, copies media, checks for duplicates, and recovers interrupted imports. `FolderDocuments.kt` holds shared Storage Access Framework queries and media filtering.
 - `GalleryFragment.kt` binds the width-adaptive grid, square tiles, and format labels. `GalleryItem.kt` defines grid items and how JPEG and RAW versions share a tile and a viewer page.
 - `GalleryImages.kt` lists destination media and decodes thumbnails and viewer images off the main thread. `RafPreview.kt` validates and reads the embedded JPEG byte range from a seekable RAF.
-- `ImageViewerActivity.kt` controls paging, fullscreen, format selection, and HQ. `ZoomablePhotoView.kt` handles zoom, pan, and the handoff to the pager at the edge of an image.
-- `VideoViewerActivity.kt` plays destination video URIs with Media3 and releases the player when the activity stops.
+- `ImageViewerActivity.kt` controls the shared media viewer. `ViewerAdapter.kt` binds photo and video pages. `ZoomablePhotoView.kt` handles zoom, pan, and the handoff to the pager at the edge of an image.
+- `ViewerVideoPage.kt` plays destination video URIs with Media3. Only the selected, attached video page starts a player. Leaving that page or stopping the activity releases playback resources.
 - `ImportHistory.kt` manages the SQLite copy journal in `import_history.db`.
 - `SyncSettingsDialog.kt` contains the deleted-files switch and history-clear confirmation. The home and Settings layouts are in `app/src/main/res/layout/`.
 
@@ -33,8 +33,8 @@ Production Kotlin files are under `app/src/main/java/com/eddboy/photorawsync/`.
 
 ## Gallery and viewer behavior
 
-- `GalleryFilter.kt` defines the filter bar's labels, empty messages, and predicates. Add a filter there and the bar will render it automatically. The selected filter survives tab switching and configuration changes and also determines which photos the pager can browse.
-- The Gallery lists active photos and videos directly in the selected destination. Videos get their own grid tiles and open in the video player. The photo pager uses the photo entries from the same list. Matching uses a case-insensitive filename stem and requires exactly one JPEG and one RAW. Ambiguous files each get their own tile. Pairs use the JPEG as the grid thumbnail and sort by the newer of the two files' modification times.
+- `GalleryFilter.kt` defines the filter bar's labels, empty messages, and predicates. Add a filter there and the bar will render it automatically. The selected filter survives tab switching and configuration changes and also determines which media the pager can browse.
+- The Gallery lists active photos and videos directly in the selected destination. The grid and pager use the same filtered list in the same order. All allows paging between photos and videos. Matching uses a case-insensitive filename stem and requires exactly one JPEG and one RAW. Ambiguous files each get their own tile. Pairs use the JPEG as the grid thumbnail and sort by the newer of the two files' modification times.
 - Square grid tiles use center crop. The longest decoded edge is capped at 640 px for thumbnails and 2,560 px in the standard viewer. JPEG thumbnails come from the original JPEG because Android's provider can supply an embedded thumbnail with black padding. RAF previews use the larger embedded JPEG when available. Android's preview APIs cover other supported formats and fallback cases. Video thumbnails use the storage provider or a scaled frame extracted with MediaMetadataRetriever.
 - Thumbnails use a 16 MiB memory cache and a separate decode limit from the viewer. Standard and HQ viewer decodes share one permit. HQ uses the original JPEG or embedded RAF preview at its native resolution within the viewer's memory budget. If HQ is unavailable, the viewer returns to the standard preview.
 - The JPEG or RAW preference carries across paired pages. A single tap toggles the viewer controls and system bars, and the fullscreen state persists across swipes. HQ applies to the current page, preserves zoom when swapping resolutions, and resets when a different page is selected.
@@ -52,7 +52,7 @@ Run the Gradle wrapper from the project root. Use `.\gradlew.bat` on Windows. Th
 - `CameraCardsTest` covers mounted-card filtering, initial picker location, and reuse of a persisted approval.
 - `MediaImporterTest` covers deletion tracking, restoring missing media, duplicate and filename handling, migration of the import journal, Gallery file filtering, and JPEG/RAW pairing. It runs on the host with Robolectric at API 29.
 - `RafPreviewTest` covers reading the embedded JPEG range from a large RAF and rejecting invalid ranges.
-- Check the Gallery and viewer at Fold cover and inner widths with real camera files. Real camera files exposed black padding in provider thumbnails during testing. Exercise paired and standalone files, fullscreen paging, and HQ reset between pages.
+- Check the Gallery and viewer at Fold cover and inner widths with real camera files. Real camera files exposed black padding in provider thumbnails during testing. Exercise paired and standalone files, mixed photo and video paging, fullscreen paging, and HQ reset between pages.
 - Check video visibility and playback separately. The Fold emulator rejected a 3840 × 2880 10-bit HEVC clip at decode time, so use a compatible H.264 sample to verify playback controls there.
 - A virtual SD card can exercise detection, the Android picker, and saved grants on an emulator. Use a physical phone and reader to verify hardware compatibility.
 
