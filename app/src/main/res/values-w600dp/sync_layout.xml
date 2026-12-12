@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <dimen name="sync_screen_gutter">32dp</dimen>
+    <dimen name="sync_screen_top_padding">52dp</dimen>
+    <dimen name="sync_folder_pair_top_margin">28dp</dimen>
+    <dimen name="sync_settings_dialog_width">464dp</dimen>
+
+    <style name="Widget.PhotoRawSync.FolderPair" parent="">
+        <item name="android:baselineAligned">false</item>
+        <item name="android:orientation">horizontal</item>
+    </style>
+
+    <style name="Widget.PhotoRawSync.FolderCard" parent="Widget.PhotoRawSync.FolderCard.Base">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_weight">1</item>
+    </style>
+
+    <style name="Widget.PhotoRawSync.DestinationCard" parent="Widget.PhotoRawSync.FolderCard">
+        <item name="android:layout_marginStart">16dp</item>
+    </style>
+
+    <style name="Widget.PhotoRawSync.SyncActions" parent="">
+        <item name="android:layout_width">360dp</item>
+    </style>
+</resources>

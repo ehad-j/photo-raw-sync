@@ -1,0 +1,248 @@
+package com.eddboy.photorawsync
+
+import android.content.Context
+import android.content.pm.ProviderInfo
+import android.database.Cursor
+import android.database.MatrixCursor
+import android.os.CancellationSignal
+import android.os.ParcelFileDescriptor
+import android.provider.DocumentsContract
+import android.provider.DocumentsContract.Document
+import android.provider.DocumentsProvider
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowContentResolver
+import java.io.File
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [29], manifest = Config.NONE)
+class MediaImporterTest {
+    @get:Rule
+    val files = TemporaryFolder()
+
+    @Test
+    fun deletedImportStaysDeletedWhenNewFilesAreSynced() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val card = files.newFolder("card")
+        val phone = files.newFolder("phone")
+        val cameraFolder = card.resolve("DCIM/100_FUJI").apply { mkdirs() }
+        cameraFolder.resolve("DSCF0001.RAF").writeText("raw bytes")
+        cameraFolder.resolve("DSCF0001.JPG").writeText("jpeg bytes")
+        cameraFolder.resolve("camera-note.txt").writeText("ignore")
+
+        registerTestDocuments(context)
+
+        val source = DocumentsContract.buildTreeDocumentUri(AUTHORITY, "card/DCIM")
+        val destination = DocumentsContract.buildTreeDocumentUri(AUTHORITY, "phone")
+        val initial = MediaImporter(context).sync(source, destination) {}
+        assertEquals(2, initial.copied)
+        assertEquals("raw bytes", phone.resolve("DSCF0001.RAF").readText())
+        assertEquals("jpeg bytes", phone.resolve("DSCF0001.JPG").readText())
+
+        assertTrue(phone.resolve("DSCF0001.RAF").delete())
+        cameraFolder.resolve("DSCF0002.MOV").writeText("new video")
+        val next = MediaImporter(context).sync(source, destination) {}
+
+        assertEquals(1, next.copied)
+        assertEquals(2, next.skipped)
+        assertFalse(phone.resolve("DSCF0001.RAF").exists())
+        assertEquals(setOf("DSCF0001.JPG", "DSCF0002.MOV"), phone.list()!!.toSet())
+        assertEquals("new video", phone.resolve("DSCF0002.MOV").readText())
+        assertTrue(cameraFolder.resolve("DSCF0001.RAF").isFile)
+
+        // Cameras may reuse a filename. A new capture must still be imported.
+        cameraFolder.resolve("DSCF0001.JPG").writeText("different jpeg bytes")
+        val reusedName = MediaImporter(context).sync(source, destination) {}
+        assertEquals(1, reusedName.copied)
+        assertEquals("jpeg bytes", phone.resolve("DSCF0001.JPG").readText())
+        assertEquals("different jpeg bytes", phone.resolve("DSCF0001 (2).JPG").readText())
+
+        val settings = SyncViewModel(context)
+        assertTrue(settings.skipDeletedFiles)
+        settings.skipDeletedFiles = false
+        val savedSettings = SyncViewModel(context)
+        assertFalse(savedSettings.skipDeletedFiles)
+
+        // A trashed copy may still be listed by the folder provider.
+        val trashedName = ".trashed-1900000000-DSCF0001.RAF"
+        cameraFolder.resolve("DSCF0001.RAF").copyTo(phone.resolve(trashedName))
+
+        // Existing copies still count when the user renames them in Files.
+        assertTrue(phone.resolve("DSCF0001 (2).JPG").renameTo(phone.resolve("favorite.JPG")))
+        val restored = MediaImporter(context).sync(source, destination, savedSettings.skipDeletedFiles) {}
+        assertEquals(1, restored.copied)
+        assertEquals(2, restored.skipped)
+        assertEquals("raw bytes", phone.resolve("DSCF0001.RAF").readText())
+        assertEquals(
+            setOf("DSCF0001.RAF", "DSCF0001.JPG", "favorite.JPG", "DSCF0002.MOV", trashedName),
+            phone.list()!!.toSet()
+        )
+
+        val repeat = MediaImporter(context).sync(source, destination, savedSettings.skipDeletedFiles) {}
+        assertEquals(0, repeat.copied)
+        assertEquals(3, repeat.skipped)
+
+        settings.skipDeletedFiles = true
+        assertTrue(phone.resolve("DSCF0001.RAF").delete())
+        val protectedSync = MediaImporter(context).sync(source, destination, savedSettings.skipDeletedFiles) {}
+        assertEquals(0, protectedSync.copied)
+        assertFalse(phone.resolve("DSCF0001.RAF").exists())
+    }
+
+    @Test
+    fun clearingDeletedHistoryRestoresMissingFilesWithoutDuplicatingKeepers() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val card = files.newFolder("card")
+        val phone = files.newFolder("phone")
+        card.resolve("DSCF0001.RAF").writeText("raw bytes")
+        card.resolve("DSCF0002.JPG").writeText("jpeg bytes")
+        registerTestDocuments(context)
+        val source = DocumentsContract.buildTreeDocumentUri(AUTHORITY, "card")
+        val destination = DocumentsContract.buildTreeDocumentUri(AUTHORITY, "phone")
+        val importer = MediaImporter(context)
+
+        assertEquals(2, importer.sync(source, destination) {}.copied)
+        assertTrue(phone.resolve("DSCF0001.RAF").delete())
+        assertTrue(phone.resolve("DSCF0002.JPG").renameTo(phone.resolve("favorite.JPG")))
+        assertEquals(0, importer.sync(source, destination) {}.copied)
+
+        importer.clearDeletedHistory()
+        val restored = MediaImporter(context).sync(source, destination) {}
+        assertEquals(1, restored.copied)
+        assertEquals(1, restored.skipped)
+        assertEquals("raw bytes", phone.resolve("DSCF0001.RAF").readText())
+        assertEquals(setOf("DSCF0001.RAF", "favorite.JPG"), phone.list()!!.toSet())
+
+        assertTrue(phone.resolve("favorite.JPG").delete())
+        assertTrue(phone.resolve("DSCF0001.RAF").delete())
+        val culledAgain = importer.sync(source, destination) {}
+        assertEquals(0, culledAgain.copied)
+        assertEquals(2, culledAgain.skipped)
+        assertEquals(emptySet<String>(), phone.list()!!.toSet())
+    }
+
+    @Test
+    fun migratingHistoryPreservesCompletedImportsDuringRestoreAttempts() {
+        val context = RuntimeEnvironment.getApplication()
+        context.openOrCreateDatabase("import_history.db", Context.MODE_PRIVATE, null).use { db ->
+            db.execSQL(
+                """
+                CREATE TABLE imports (
+                    destination TEXT NOT NULL,
+                    digest TEXT NOT NULL,
+                    original_name TEXT NOT NULL,
+                    staging_name TEXT,
+                    ready INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY (destination, digest)
+                )
+                """.trimIndent()
+            )
+            db.execSQL("INSERT INTO imports VALUES ('phone', 'old', 'old.RAF', NULL, 0)")
+            db.execSQL("INSERT INTO imports VALUES ('phone', 'new', 'new.RAF', 'new.part', 0)")
+            db.version = 1
+        }
+
+        ImportHistory(context).use { history ->
+            assertTrue(history.contains("phone", "old"))
+            assertFalse(history.contains("phone", "new"))
+            assertEquals(listOf(PendingImport("new", "new.RAF", "new.part")), history.pending("phone"))
+
+            history.begin("phone", PendingImport("old", "old.RAF", "restore.part"))
+            assertTrue(history.contains("phone", "old"))
+            history.discard("phone", "old")
+            assertTrue(history.contains("phone", "old"))
+            assertEquals(listOf("new"), history.pending("phone").map { it.digest })
+            assertTrue(history.clearedDigests("phone").isEmpty())
+
+            history.markReady("phone", "new")
+            history.clearDeletedHistory()
+            assertEquals(listOf("new"), history.pending("phone").map { it.digest })
+            history.finish("phone", "new", published = false)
+            assertEquals(setOf("old", "new"), history.clearedDigests("phone"))
+        }
+    }
+
+    private fun registerTestDocuments(context: Context) {
+        val provider = TestDocuments(files.root)
+        provider.attachInfo(context, ProviderInfo().apply {
+            authority = AUTHORITY
+            packageName = context.packageName
+            exported = true
+            grantUriPermissions = true
+            readPermission = "android.permission.MANAGE_DOCUMENTS"
+            writePermission = readPermission
+        })
+        ShadowContentResolver.registerProviderInternal(AUTHORITY, provider)
+    }
+
+    private class TestDocuments(private val root: File) : DocumentsProvider() {
+        override fun onCreate(): Boolean = true
+
+        override fun queryRoots(projection: Array<out String>?): Cursor =
+            MatrixCursor(projection ?: emptyArray())
+
+        override fun queryDocument(documentId: String, projection: Array<out String>?): Cursor =
+            documentCursor(listOf(root.resolve(documentId)), projection)
+
+        override fun queryChildDocuments(
+            parentDocumentId: String,
+            projection: Array<out String>?,
+            sortOrder: String?
+        ): Cursor = documentCursor(root.resolve(parentDocumentId).listFiles()?.toList().orEmpty(), projection)
+
+        override fun isChildDocument(parentDocumentId: String, documentId: String): Boolean =
+            documentId.startsWith("$parentDocumentId/")
+
+        override fun openDocument(
+            documentId: String,
+            mode: String,
+            signal: CancellationSignal?
+        ): ParcelFileDescriptor = ParcelFileDescriptor.open(root.resolve(documentId), ParcelFileDescriptor.parseMode(mode))
+
+        override fun createDocument(parentDocumentId: String, mimeType: String, displayName: String): String {
+            val file = root.resolve(parentDocumentId).resolve(displayName)
+            check(file.createNewFile())
+            return id(file)
+        }
+
+        override fun renameDocument(documentId: String, displayName: String): String {
+            val file = root.resolve(documentId)
+            val renamed = file.resolveSibling(displayName)
+            check(!renamed.exists() && file.renameTo(renamed))
+            return id(renamed)
+        }
+
+        private fun documentCursor(files: List<File>, projection: Array<out String>?): Cursor {
+            val columns = projection ?: arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_MIME_TYPE)
+            return MatrixCursor(columns).apply {
+                for (file in files) {
+                    val row = newRow()
+                    for (column in columns) {
+                        row.add(when (column) {
+                            Document.COLUMN_DOCUMENT_ID -> id(file)
+                            Document.COLUMN_DISPLAY_NAME -> file.name
+                            Document.COLUMN_MIME_TYPE -> if (file.isDirectory) Document.MIME_TYPE_DIR else "application/octet-stream"
+                            Document.COLUMN_SIZE -> file.length()
+                            else -> null
+                        })
+                    }
+                }
+            }
+        }
+
+        private fun id(file: File): String = file.relativeTo(root).invariantSeparatorsPath
+    }
+
+    companion object {
+        private const val AUTHORITY = "com.eddboy.photorawsync.test.documents"
+    }
+}

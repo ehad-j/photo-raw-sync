@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="sync_primary">#F5CD77</color>
+    <color name="sync_on_primary">#241A07</color>
+    <color name="sync_surface">#151619</color>
+    <color name="sync_on_surface">#F7F3EB</color>
+    <color name="sync_on_surface_variant">#C6C3C0</color>
+    <color name="sync_outline">#85817A</color>
+    <color name="sync_panel">#24252A</color>
+</resources>

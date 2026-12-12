@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <dimen name="sync_screen_gutter">24dp</dimen>
+    <dimen name="sync_screen_top_padding">32dp</dimen>
+    <dimen name="sync_folder_pair_top_margin">32dp</dimen>
+    <dimen name="sync_settings_dialog_width">0dp</dimen>
+
+    <style name="Widget.PhotoRawSync.FolderPair" parent="">
+        <item name="android:orientation">vertical</item>
+    </style>
+
+    <style name="Widget.PhotoRawSync.FolderCard.Base" parent="">
+        <item name="cardBackgroundColor">@color/sync_panel</item>
+        <item name="cardCornerRadius">24dp</item>
+        <item name="cardElevation">0dp</item>
+        <item name="strokeWidth">0dp</item>
+    </style>
+
+    <style name="Widget.PhotoRawSync.FolderCard" parent="Widget.PhotoRawSync.FolderCard.Base">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+    </style>
+
+    <style name="Widget.PhotoRawSync.DestinationCard" parent="Widget.PhotoRawSync.FolderCard">
+        <item name="android:layout_marginTop">12dp</item>
+    </style>
+
+    <style name="Widget.PhotoRawSync.SyncActions" parent="">
+        <item name="android:layout_width">match_parent</item>
+    </style>
+</resources>
