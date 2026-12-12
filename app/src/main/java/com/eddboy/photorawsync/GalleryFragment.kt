@@ -42,7 +42,7 @@ class GalleryFragment : Fragment(R.layout.screen_gallery) {
         val grid = view.requireViewById<RecyclerView>(R.id.gallery_grid)
         val layout = GridLayoutManager(requireContext(), 1)
         val thumbnails = ThumbnailAdapter(scope, galleryImages) { photo ->
-            listedFolder?.let { startActivity(ImageViewerActivity.intent(host, it.uri, photo.uri)) }
+            listedFolder?.let { startActivity(ImageViewerActivity.intent(host, it.uri, photo.primary.uri)) }
         }
         viewScope = scope
         images = galleryImages
@@ -149,8 +149,8 @@ class GalleryThumbnailView @JvmOverloads constructor(
 private class ThumbnailAdapter(
     private val scope: CoroutineScope,
     private val images: GalleryImages,
-    private val open: (MediaDocument) -> Unit
-) : ListAdapter<MediaDocument, ThumbnailAdapter.Tile>(PhotoDiff) {
+    private val open: (GalleryPhoto) -> Unit
+) : ListAdapter<GalleryPhoto, ThumbnailAdapter.Tile>(PhotoDiff) {
     init {
         stateRestorationPolicy = StateRestorationPolicy.PREVENT_WHEN_EMPTY
     }
@@ -161,12 +161,12 @@ private class ThumbnailAdapter(
     override fun onBindViewHolder(holder: Tile, position: Int) {
         val photo = getItem(position)
         holder.load?.cancel()
-        holder.image.contentDescription = photo.name
+        holder.image.contentDescription = photo.primary.name
         holder.image.scaleType = ImageView.ScaleType.CENTER
         holder.image.setImageResource(R.drawable.ic_photo_placeholder)
         holder.image.setOnClickListener { open(photo) }
         holder.load = scope.launch {
-            val bitmap = images.thumbnail(photo) ?: return@launch
+            val bitmap = images.thumbnail(photo.primary) ?: return@launch
             holder.image.scaleType = ImageView.ScaleType.CENTER_CROP
             holder.image.setImageBitmap(bitmap)
         }
@@ -184,11 +184,11 @@ private class ThumbnailAdapter(
         var load: Job? = null
     }
 
-    private object PhotoDiff : DiffUtil.ItemCallback<MediaDocument>() {
-        override fun areItemsTheSame(oldItem: MediaDocument, newItem: MediaDocument): Boolean =
-            oldItem.uri == newItem.uri
+    private object PhotoDiff : DiffUtil.ItemCallback<GalleryPhoto>() {
+        override fun areItemsTheSame(oldItem: GalleryPhoto, newItem: GalleryPhoto): Boolean =
+            oldItem.primary.uri == newItem.primary.uri
 
-        override fun areContentsTheSame(oldItem: MediaDocument, newItem: MediaDocument): Boolean =
+        override fun areContentsTheSame(oldItem: GalleryPhoto, newItem: GalleryPhoto): Boolean =
             oldItem == newItem
     }
 }

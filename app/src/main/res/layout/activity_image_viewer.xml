@@ -24,6 +24,36 @@
             app:srcCompat="@drawable/ic_back"
             app:tint="?attr/colorOnSurface" />
 
+        <com.google.android.material.button.MaterialButtonToggleGroup
+            android:id="@+id/viewer_format"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="4dp"
+            android:visibility="gone"
+            app:selectionRequired="true"
+            app:singleSelection="true">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/viewer_jpeg"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:minWidth="56dp"
+                android:paddingHorizontal="12dp"
+                android:saveEnabled="false"
+                android:text="@string/viewer_jpeg" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/viewer_raw"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:minWidth="56dp"
+                android:paddingHorizontal="12dp"
+                android:saveEnabled="false"
+                android:text="@string/viewer_raw" />
+        </com.google.android.material.button.MaterialButtonToggleGroup>
+
         <TextView
             android:id="@+id/viewer_name"
             android:layout_width="0dp"

@@ -21,10 +21,8 @@ internal class GalleryImages(context: Context) {
         override fun sizeOf(key: MediaDocument, value: Bitmap): Int = value.allocationByteCount
     }
 
-    suspend fun list(folder: Uri): List<MediaDocument> = withContext(Dispatchers.IO) {
-        documents.children(folder)
-            .filter(MediaDocument::isGalleryImage)
-            .sortedWith(compareByDescending<MediaDocument> { it.modified }.thenBy { it.name }.thenBy { it.uri.toString() })
+    suspend fun list(folder: Uri): List<GalleryPhoto> = withContext(Dispatchers.IO) {
+        groupGalleryPhotos(documents.children(folder).filter(MediaDocument::isGalleryImage))
     }
 
     suspend fun thumbnail(photo: MediaDocument): Bitmap? = withContext(Dispatchers.IO) {

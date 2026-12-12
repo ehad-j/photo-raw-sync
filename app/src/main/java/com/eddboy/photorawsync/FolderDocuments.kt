@@ -49,6 +49,7 @@ internal data class MediaDocument(
     private val extension get() = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
 
     val isRaw get() = extension in RAW_EXTENSIONS
+    val isJpeg get() = extension == "jpg" || extension == "jpeg"
     val isTemporary get() = name.startsWith(IMPORT_STAGING_PREFIX) || MEDIA_STORE_TEMP_NAME.matches(name)
 
     fun isMedia(): Boolean = mime.startsWith("image/") || mime.startsWith("video/") ||

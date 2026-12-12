@@ -148,7 +148,38 @@ class MediaImporterTest {
 
         val destination = DocumentsContract.buildTreeDocumentUri(AUTHORITY, "phone")
         val gallery = GalleryImages(context).list(destination)
-        assertEquals(listOf("newer.RAF", "older.JPG"), gallery.map { it.name })
+        assertEquals(listOf("newer.RAF", "older.JPG"), gallery.map { it.primary.name })
+    }
+
+    @Test
+    fun galleryGroupsMatchingJpegAndRawVersionsWithoutGuessingAtAmbiguousNames() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val phone = files.newFolder("phone")
+        val pairs = listOf(
+            "first.JPG" to "first.RAF",
+            "SECOND.jpeg" to "second.dng",
+            "third.jpg" to "third.NEF"
+        )
+        for ((jpeg, raw) in pairs) {
+            phone.resolve(jpeg).writeText("jpeg bytes")
+            phone.resolve(raw).writeText("raw bytes")
+        }
+        registerTestDocuments(context)
+        val destination = DocumentsContract.buildTreeDocumentUri(AUTHORITY, "phone")
+        val images = GalleryImages(context)
+        val paired = images.list(destination)
+
+        assertEquals(3, paired.size)
+        assertEquals(pairs.toMap(), paired.associate { it.variant(false).name to it.variant(true).name })
+        assertTrue(paired.all { it.contains(it.variant(true).uri) })
+
+        val ambiguous = setOf("conflict.JPG", "conflict.RAF", "conflict.DNG")
+        val standalone = setOf("single.RAF", "single (1).JPG")
+        for (name in ambiguous + standalone) phone.resolve(name).writeText("other bytes")
+
+        val gallery = images.list(destination)
+        assertEquals(8, gallery.size)
+        assertEquals(ambiguous + standalone, gallery.filter { it.rawAlternative == null }.map { it.primary.name }.toSet())
     }
 
     @Test

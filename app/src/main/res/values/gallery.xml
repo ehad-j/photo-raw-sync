@@ -11,6 +11,8 @@
     <string name="gallery_empty">No photos in this folder yet.</string>
     <string name="gallery_folder_unavailable">Couldn’t read this folder. Choose it again to grant access.</string>
     <string name="viewer_back">Back to gallery</string>
+    <string name="viewer_jpeg">JPEG</string>
+    <string name="viewer_raw">RAW</string>
     <string name="viewer_position">%1$d / %2$d</string>
     <string name="viewer_photo_missing">This photo is no longer in the phone folder.</string>
     <string name="viewer_preview_unavailable">Preview unavailable for this photo.</string>

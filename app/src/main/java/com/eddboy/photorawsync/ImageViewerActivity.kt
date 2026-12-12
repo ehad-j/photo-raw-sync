@@ -18,6 +18,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.isVisible
 import androidx.recyclerview.widget.RecyclerView
 import androidx.viewpager2.widget.ViewPager2
+import com.google.android.material.button.MaterialButtonToggleGroup
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -31,6 +32,7 @@ class ImageViewerActivity : AppCompatActivity() {
     private lateinit var pager: ViewPager2
     private var currentPhoto: Uri? = null
     private var controlsVisible = true
+    private var preferRaw = false
     private var pageChanges: ViewPager2.OnPageChangeCallback? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -47,14 +49,16 @@ class ImageViewerActivity : AppCompatActivity() {
 
         pager = findViewById(R.id.viewer_pager)
         findViewById<View>(R.id.viewer_back).setOnClickListener { finish() }
-        currentPhoto = savedInstanceState?.getString(CURRENT_PHOTO)?.toUri() ?: intent.data
+        val photoUri = savedInstanceState?.getString(CURRENT_PHOTO)?.toUri() ?: intent.data
+        currentPhoto = photoUri
         val folder = IntentCompat.getParcelableExtra(intent, FOLDER, Uri::class.java)
-        if (folder == null || currentPhoto == null) {
+        if (folder == null || photoUri == null) {
             finish()
             return
         }
 
         showControls(savedInstanceState?.getBoolean(CONTROLS_VISIBLE, true) ?: true)
+        preferRaw = savedInstanceState?.getBoolean(PREFER_RAW) ?: false
         val images = GalleryImages(applicationContext)
         scope.launch {
             val photos = try {
@@ -67,17 +71,28 @@ class ImageViewerActivity : AppCompatActivity() {
                 return@launch
             }
 
-            val index = photos.indexOfFirst { it.uri == currentPhoto }
+            val index = photos.indexOfFirst { it.contains(photoUri) }
             if (index < 0) {
                 showMessage(R.string.viewer_photo_missing)
                 return@launch
             }
 
             findViewById<View>(R.id.viewer_loading).isVisible = false
-            pager.adapter = ViewerAdapter(photos, images, scope) {
+            val adapter = ViewerAdapter(photos, images, scope, prefersRaw = { preferRaw }) {
                 showControls(!controlsVisible)
             }
+            pager.adapter = adapter
             pager.setCurrentItem(index, false)
+            val format = findViewById<MaterialButtonToggleGroup>(R.id.viewer_format)
+            format.check(if (preferRaw) R.id.viewer_raw else R.id.viewer_jpeg)
+            format.addOnButtonCheckedListener { _, buttonId, checked ->
+                if (checked) {
+                    preferRaw = buttonId == R.id.viewer_raw
+                    // Reuse existing pages when the JPEG/RAW choice changes.
+                    adapter.notifyItemRangeChanged(0, adapter.itemCount, Unit)
+                    showPhoto(photos, pager.currentItem)
+                }
+            }
             showPhoto(photos, index)
             pageChanges = object : ViewPager2.OnPageChangeCallback() {
                 override fun onPageSelected(position: Int) = showPhoto(photos, position)
@@ -85,10 +100,12 @@ class ImageViewerActivity : AppCompatActivity() {
         }
     }
 
-    private fun showPhoto(photos: List<MediaDocument>, position: Int) {
+    private fun showPhoto(photos: List<GalleryPhoto>, position: Int) {
         val photo = photos[position]
-        currentPhoto = photo.uri
-        findViewById<TextView>(R.id.viewer_name).text = photo.name
+        val version = photo.variant(preferRaw)
+        currentPhoto = version.uri
+        findViewById<View>(R.id.viewer_format).isVisible = photo.rawAlternative != null
+        findViewById<TextView>(R.id.viewer_name).text = version.name
         findViewById<TextView>(R.id.viewer_position).text =
             getString(R.string.viewer_position, position + 1, photos.size)
     }
@@ -119,6 +136,7 @@ class ImageViewerActivity : AppCompatActivity() {
         super.onSaveInstanceState(outState)
         outState.putString(CURRENT_PHOTO, currentPhoto?.toString())
         outState.putBoolean(CONTROLS_VISIBLE, controlsVisible)
+        outState.putBoolean(PREFER_RAW, preferRaw)
     }
 
     override fun onDestroy() {
@@ -132,6 +150,7 @@ class ImageViewerActivity : AppCompatActivity() {
         private const val FOLDER = "destination_folder"
         private const val CURRENT_PHOTO = "current_photo"
         private const val CONTROLS_VISIBLE = "controls_visible"
+        private const val PREFER_RAW = "prefer_raw"
 
         internal fun intent(context: Context, folder: Uri, photo: Uri): Intent =
             Intent(context, ImageViewerActivity::class.java).putExtra(FOLDER, folder).setData(photo)
@@ -139,9 +158,10 @@ class ImageViewerActivity : AppCompatActivity() {
 }
 
 private class ViewerAdapter(
-    private val photos: List<MediaDocument>,
+    private val photos: List<GalleryPhoto>,
     private val images: GalleryImages,
     private val scope: CoroutineScope,
+    private val prefersRaw: () -> Boolean,
     private val onPhotoTap: () -> Unit
 ) : RecyclerView.Adapter<ViewerAdapter.Page>() {
     override fun getItemCount(): Int = photos.size
@@ -152,8 +172,10 @@ private class ViewerAdapter(
         }
 
     override fun onBindViewHolder(holder: Page, position: Int) {
-        val photo = photos[position]
+        val photo = photos[position].variant(prefersRaw())
+        if (holder.photo == photo) return
         holder.load?.cancel()
+        holder.photo = photo
         holder.image.contentDescription = photo.name
         holder.image.showBitmap(null)
         holder.loading.isVisible = true
@@ -169,6 +191,7 @@ private class ViewerAdapter(
     override fun onViewRecycled(holder: Page) {
         holder.load?.cancel()
         holder.load = null
+        holder.photo = null
         holder.image.showBitmap(null)
         super.onViewRecycled(holder)
     }
@@ -178,5 +201,6 @@ private class ViewerAdapter(
         val loading: View = view.requireViewById(R.id.viewer_image_loading)
         val message: View = view.requireViewById(R.id.viewer_preview_message)
         var load: Job? = null
+        var photo: MediaDocument? = null
     }
 }
