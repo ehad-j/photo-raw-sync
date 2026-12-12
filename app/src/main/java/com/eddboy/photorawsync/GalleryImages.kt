@@ -27,35 +27,32 @@ internal class GalleryImages(context: Context) {
 
     suspend fun thumbnail(photo: MediaDocument): Bitmap? = withContext(Dispatchers.IO) {
         thumbnails.get(photo) ?: thumbnailSlots.withPermit {
-            decode(photo, THUMBNAIL_EDGE, thumbnailFirst = true)?.also { thumbnails.put(photo, it) }
+            decode(photo, THUMBNAIL_EDGE)?.also { thumbnails.put(photo, it) }
         }
     }
 
     suspend fun preview(photo: MediaDocument): Bitmap? = withContext(Dispatchers.IO) {
-        previewSlot.withPermit {
-            val embedded = if (photo.name.endsWith(".raf", ignoreCase = true)) {
-                decodeRafPreview(photo.uri)
-            } else {
-                null
-            }
-            embedded ?: decode(photo, PREVIEW_EDGE, thumbnailFirst = photo.isRaw)
-        }
+        previewSlot.withPermit { decode(photo, PREVIEW_EDGE) }
     }
 
-    private fun decodeRafPreview(uri: Uri): Bitmap? = previewOrNull {
+    private fun decodeRafPreview(uri: Uri, edge: Int): Bitmap? = previewOrNull {
         resolver.openFileDescriptor(uri, "r")?.let { descriptor ->
             ParcelFileDescriptor.AutoCloseInputStream(descriptor).use { input ->
                 RafPreview.read(input.channel)
             }?.let { jpeg ->
-                decodeImage(ImageDecoder.createSource(jpeg), PREVIEW_EDGE)
+                decodeImage(ImageDecoder.createSource(jpeg), edge)
             }
         }
     }
 
-    private fun decode(photo: MediaDocument, edge: Int, thumbnailFirst: Boolean): Bitmap? {
-        return if (thumbnailFirst) {
+    private fun decode(photo: MediaDocument, edge: Int): Bitmap? {
+        if (photo.name.endsWith(".raf", ignoreCase = true)) {
+            decodeRafPreview(photo.uri, edge)?.let { return it }
+        }
+        return if (photo.isRaw) {
             providerPreview(photo.uri, edge) ?: decodeImage(photo.uri, edge)
         } else {
+            // The provider can return a smaller EXIF thumbnail with padding already in its pixels.
             decodeImage(photo.uri, edge) ?: providerPreview(photo.uri, edge)
         }
     }
@@ -91,7 +88,7 @@ internal class GalleryImages(context: Context) {
     }
 
     companion object {
-        private const val THUMBNAIL_EDGE = 448
+        private const val THUMBNAIL_EDGE = 640
         private const val PREVIEW_EDGE = 2560
         private val thumbnailSlots = Semaphore(2)
         private val previewSlot = Semaphore(1)

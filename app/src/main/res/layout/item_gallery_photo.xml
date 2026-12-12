@@ -1,9 +1,36 @@
 <?xml version="1.0" encoding="utf-8"?>
 <com.eddboy.photorawsync.GalleryThumbnailView xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/gallery_tile"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:layout_margin="3dp"
-    android:background="@color/sync_panel"
-    android:foreground="?attr/selectableItemBackground"
-    app:shapeAppearanceOverlay="@style/ShapeAppearanceOverlay.PhotoRawSync.Thumbnail" />
+    android:foreground="?attr/selectableItemBackground">
+
+    <com.google.android.material.imageview.ShapeableImageView
+        android:id="@+id/gallery_thumbnail"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@color/sync_panel"
+        android:importantForAccessibility="no"
+        android:scaleType="centerCrop"
+        app:shapeAppearanceOverlay="@style/ShapeAppearanceOverlay.PhotoRawSync.Thumbnail" />
+
+    <TextView
+        android:id="@+id/gallery_format"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|start"
+        android:layout_marginHorizontal="6dp"
+        android:layout_marginBottom="6dp"
+        android:background="@drawable/gallery_format_background"
+        android:ellipsize="end"
+        android:importantForAccessibility="no"
+        android:includeFontPadding="false"
+        android:maxLines="1"
+        android:paddingHorizontal="6dp"
+        android:paddingVertical="3dp"
+        android:textColor="@android:color/white"
+        android:textSize="11sp"
+        android:textStyle="bold" />
+</com.eddboy.photorawsync.GalleryThumbnailView>

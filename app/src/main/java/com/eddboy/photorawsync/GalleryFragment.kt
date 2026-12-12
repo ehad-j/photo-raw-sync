@@ -7,6 +7,7 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.TextView
 import androidx.core.view.isVisible
@@ -16,7 +17,6 @@ import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
-import com.google.android.material.imageview.ShapeableImageView
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.io.IOException
+import java.util.Locale
 
 class GalleryFragment : Fragment(R.layout.screen_gallery) {
     private var viewScope: CoroutineScope? = null
@@ -139,7 +140,7 @@ class GalleryFragment : Fragment(R.layout.screen_gallery) {
 class GalleryThumbnailView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null
-) : ShapeableImageView(context, attrs) {
+) : FrameLayout(context, attrs) {
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val edge = MeasureSpec.getSize(widthMeasureSpec)
         super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(edge, MeasureSpec.EXACTLY))
@@ -156,15 +157,19 @@ private class ThumbnailAdapter(
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Tile =
-        Tile(LayoutInflater.from(parent.context).inflate(R.layout.item_gallery_photo, parent, false) as ImageView)
+        Tile(LayoutInflater.from(parent.context).inflate(R.layout.item_gallery_photo, parent, false))
 
     override fun onBindViewHolder(holder: Tile, position: Int) {
         val photo = getItem(position)
         holder.load?.cancel()
-        holder.image.contentDescription = photo.primary.name
+        val context = holder.itemView.context
+        val format = formatLabel(context, photo)
+        holder.format.text = format
+        holder.itemView.contentDescription =
+            context.getString(R.string.gallery_thumbnail_description, photo.primary.name, format)
         holder.image.scaleType = ImageView.ScaleType.CENTER
         holder.image.setImageResource(R.drawable.ic_photo_placeholder)
-        holder.image.setOnClickListener { open(photo) }
+        holder.itemView.setOnClickListener { open(photo) }
         holder.load = scope.launch {
             val bitmap = images.thumbnail(photo.primary) ?: return@launch
             holder.image.scaleType = ImageView.ScaleType.CENTER_CROP
@@ -176,11 +181,23 @@ private class ThumbnailAdapter(
         holder.load?.cancel()
         holder.load = null
         holder.image.setImageDrawable(null)
-        holder.image.setOnClickListener(null)
+        holder.itemView.setOnClickListener(null)
         super.onViewRecycled(holder)
     }
 
-    class Tile(val image: ImageView) : RecyclerView.ViewHolder(image) {
+    private fun formatLabel(context: Context, photo: GalleryPhoto): String = when {
+        photo.rawAlternative != null -> context.getString(R.string.gallery_format_pair)
+        photo.primary.isRaw -> context.getString(R.string.viewer_raw)
+        photo.primary.isJpeg || photo.primary.mime == "image/jpeg" -> context.getString(R.string.viewer_jpeg)
+        else -> photo.primary.name.substringAfterLast('.', "")
+            .ifBlank { photo.primary.mime.substringAfter("image/", "") }
+            .uppercase(Locale.ROOT)
+            .ifBlank { context.getString(R.string.gallery_format_image) }
+    }
+
+    class Tile(view: View) : RecyclerView.ViewHolder(view) {
+        val image: ImageView = view.requireViewById(R.id.gallery_thumbnail)
+        val format: TextView = view.requireViewById(R.id.gallery_format)
         var load: Job? = null
     }
 

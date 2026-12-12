@@ -6,6 +6,9 @@
     </style>
 
     <string name="gallery_tab">Gallery</string>
+    <string name="gallery_format_pair">JPEG + RAW</string>
+    <string name="gallery_format_image">Image</string>
+    <string name="gallery_thumbnail_description">%1$s, %2$s</string>
     <string name="gallery_loading">Loading photos</string>
     <string name="gallery_choose_folder">Choose a phone folder to see your photos.</string>
     <string name="gallery_empty">No photos in this folder yet.</string>
