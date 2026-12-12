@@ -14,8 +14,9 @@ Production Kotlin files are under `app/src/main/java/com/eddboy/photorawsync/`.
 - `SyncViewModel.kt` owns screen state and runs sync and history operations on the IO dispatcher. It stores folder selections, source mode, and the **Skip deleted files** preference in `folders`.
 - `CameraCards.kt` lists mounted removable storage, creates the device folder picker intent, and stores approved folders per card in `camera_cards`.
 - `MediaImporter.kt` scans source trees, copies media, checks for duplicates, and recovers interrupted imports. `FolderDocuments.kt` holds shared Storage Access Framework queries and media filtering.
-- `GalleryFragment.kt` shows a width-adaptive photo grid for the selected phone folder. `GalleryImages.kt` lists the folder's direct child photos and decodes previews off the main thread. `GalleryPhoto.kt` groups unique JPEG and RAW files with the same case-insensitive filename stem for the grid and viewer. `RafPreview.kt` reads the embedded JPEG range from seekable RAF files for the viewer, with Android's preview APIs as the fallback.
-- `ImageViewerActivity.kt` opens the selected photo in a ViewPager2 and lets the user switch between the JPEG and RAW versions of a pair. HQ is scoped to the selected page and decodes the original JPEG or embedded RAF preview at its native dimensions. `ZoomablePhotoView.kt` handles zoom and pan and hands horizontal swipes to the pager when the image reaches its edge.
+- `GalleryFragment.kt` binds the width-adaptive grid, square tiles, and format labels. `GalleryPhoto.kt` defines how JPEG and RAW versions share a tile and a viewer page.
+- `GalleryImages.kt` lists destination photos and decodes thumbnails and viewer images off the main thread. `RafPreview.kt` validates and reads the embedded JPEG byte range from a seekable RAF.
+- `ImageViewerActivity.kt` controls paging, fullscreen, format selection, and HQ. `ZoomablePhotoView.kt` handles zoom, pan, and the handoff to the pager at the edge of an image.
 - `ImportHistory.kt` manages the SQLite copy journal in `import_history.db`.
 - `SyncSettingsDialog.kt` contains the deleted-files switch and history-clear confirmation. The home and Settings layouts are in `app/src/main/res/layout/`.
 
@@ -29,6 +30,13 @@ Production Kotlin files are under `app/src/main/java/com/eddboy/photorawsync/`.
 - **Clear deleted history** clears deletion suppression across destinations while retaining the copy journal. Later syncs recheck affected files and resume tracking when a copy is found or restored. Sync and history clearing share a mutex.
 - Preserve the staged-write sequence. The importer records the temporary file, copies and verifies it, marks it ready, publishes it under its final name, then finishes the journal entry. Retry logic reconciles interrupted stages. The current schema is version 3 and has migrations from versions 1 and 2.
 
+## Gallery and viewer behavior
+
+- The Gallery lists active photos directly in the selected destination. The grid and pager share the same list. Matching uses a case-insensitive filename stem and requires exactly one JPEG and one RAW. Ambiguous files each get their own tile. Pairs use the JPEG as the grid thumbnail and sort by the newer of the two files' modification times.
+- Square grid tiles use center crop. The longest decoded edge is capped at 640 px for thumbnails and 2,560 px in the standard viewer. JPEG thumbnails come from the original JPEG because Android's provider can supply an embedded thumbnail with black padding. RAF previews use the larger embedded JPEG when available. Android's preview APIs cover other supported formats and fallback cases.
+- Thumbnails use a 16 MiB memory cache and a separate decode limit from the viewer. Standard and HQ viewer decodes share one permit. HQ uses the original JPEG or embedded RAF preview at its native resolution within the viewer's memory budget. If HQ is unavailable, the viewer returns to the standard preview.
+- The JPEG or RAW preference carries across paired pages. A single tap toggles the viewer controls and system bars, and the fullscreen state persists across swipes. HQ applies to the current page, preserves zoom when swapping resolutions, and resets when a different page is selected.
+
 ## Layout and verification
 
 The home screen adapts to available window width. Folder cards stack on narrow screens and sit side by side at 600 dp and above. The wide-screen overrides are in `app/src/main/res/values-w600dp/sync_layout.xml`. Each card sizes to its own contents. The Z Fold 6 cover and inner emulator profiles have been used to verify both layouts, including resizing while Settings is open.
@@ -40,9 +48,13 @@ Run the Gradle wrapper from the project root. Use `.\gradlew.bat` on Windows. Th
 ```
 
 - `CameraCardsTest` covers mounted-card filtering, initial picker location, and reuse of a persisted approval.
-- `MediaImporterTest` covers deletion tracking, restoring missing media, duplicate and filename handling, migration of the import journal, and filtering active destination photos for Gallery. These tests run on the host with Robolectric at API 29.
+- `MediaImporterTest` covers deletion tracking, restoring missing media, duplicate and filename handling, migration of the import journal, Gallery file filtering, and JPEG/RAW pairing. It runs on the host with Robolectric at API 29.
+- `RafPreviewTest` covers reading the embedded JPEG range from a large RAF and rejecting invalid ranges.
+- Check the Gallery and viewer at Fold cover and inner widths with real camera files. Real camera files exposed black padding in provider thumbnails during testing. Exercise paired and standalone files, fullscreen paging, and HQ reset between pages.
 - A virtual SD card can exercise detection, the Android picker, and saved grants on an emulator. Use a physical phone and reader to verify hardware compatibility.
 
 ## Planned culling features
 
-Star ratings are planned. The viewer decodes JPEGs, reads embedded RAF previews directly, and uses Android previews for other supported RAW files. Test preview resolution with real samples for zoomed focus checks. Full-resolution RAW rendering would use a dedicated decoder and needs camera and format coverage testing. Use a stable photo identity for ratings so that renaming a file preserves its rating.
+Star ratings are planned. Use a stable photo identity so that renaming a file preserves its rating.
+
+Rendering RAW sensor data at full resolution is deferred. RAF HQ currently displays the camera-rendered embedded JPEG, including its Film Simulation. LibRaw is a candidate for sensor decoding. A future implementation should verify camera and compression coverage, render time, and peak memory on a physical device.

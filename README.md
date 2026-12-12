@@ -7,7 +7,7 @@ PhotoRawSync is an Android app for importing original photos and videos from a c
 - Detect SD cards and USB drives that Android mounts as removable storage. Select a card to open Android’s folder picker at its `DCIM` folder. PhotoRawSync remembers the folder you approve for that card.
 - Scan the selected folder and its subfolders. Approve all of `DCIM` to import across camera folders, or select a single subfolder to limit the import. Manual folder selection works with any folder Android lets you open.
 - Copy original files into a phone folder you choose. PhotoRawSync compares file contents to recognize repeat imports and adds a numbered suffix when different files share a filename.
-- Browse destination photos in a thumbnail grid, tap to open a photo full-screen, pinch or double-tap to zoom, and swipe between photos. A JPEG and RAW with the same filename stem share one tile. Switch between them in the viewer when both files are present. Tap **HQ** to view a JPEG or an embedded RAW preview at its original size. HQ turns off when you change photos.
+- Review photos in the built-in Gallery with format labels, JPEG and RAW switching, zoom, and **HQ** mode.
 - Adapt the layout to the available window width. Folder controls stack on narrow screens and sit side by side on wider foldable and tablet screens.
 
 ## Supported files
@@ -23,6 +23,12 @@ PhotoRawSync imports files Android identifies as photos or videos. It also recog
 2. Under **To phone**, choose or create a folder for your imports.
 3. Tap **Sync** to import the originals.
 4. Open **Gallery** to review the photos. Use Android Files or your gallery app to delete unwanted copies.
+
+### Gallery and viewer
+
+- The Gallery shows square, center-cropped thumbnails with format labels such as **JPEG**, **RAW**, and **JPEG + RAW**. A single JPEG and RAW with the same filename before the extension share one tile, which uses the JPEG as its thumbnail. Ambiguous matches appear as separate tiles.
+- Open a photo and use **JPEG | RAW** to switch versions when both are available. Swipe to browse, pinch or double-tap to zoom, and drag to pan when zoomed. A single tap hides or restores the viewer controls and system bars. The controls stay hidden as you swipe.
+- Tap **HQ** in the top right to load a JPEG at full resolution or an embedded RAF preview at its original size. HQ keeps your zoom and turns off when you change photos. Other RAW previews depend on Android and the storage provider.
 
 ### Deleted files
 
