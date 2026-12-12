@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.net.Uri
+import android.os.ParcelFileDescriptor
 import android.util.LruCache
 import android.util.Size
 import kotlinx.coroutines.Dispatchers
@@ -27,13 +28,30 @@ internal class GalleryImages(context: Context) {
     }
 
     suspend fun thumbnail(photo: MediaDocument): Bitmap? = withContext(Dispatchers.IO) {
-        thumbnails.get(photo) ?: decodeSlots.withPermit {
+        thumbnails.get(photo) ?: thumbnailSlots.withPermit {
             decode(photo, THUMBNAIL_EDGE, thumbnailFirst = true)?.also { thumbnails.put(photo, it) }
         }
     }
 
     suspend fun preview(photo: MediaDocument): Bitmap? = withContext(Dispatchers.IO) {
-        decodeSlots.withPermit { decode(photo, PREVIEW_EDGE, thumbnailFirst = photo.isRaw) }
+        previewSlot.withPermit {
+            val embedded = if (photo.name.endsWith(".raf", ignoreCase = true)) {
+                decodeRafPreview(photo.uri)
+            } else {
+                null
+            }
+            embedded ?: decode(photo, PREVIEW_EDGE, thumbnailFirst = photo.isRaw)
+        }
+    }
+
+    private fun decodeRafPreview(uri: Uri): Bitmap? = previewOrNull {
+        resolver.openFileDescriptor(uri, "r")?.let { descriptor ->
+            ParcelFileDescriptor.AutoCloseInputStream(descriptor).use { input ->
+                RafPreview.read(input.channel)
+            }?.let { jpeg ->
+                decodeImage(ImageDecoder.createSource(jpeg), PREVIEW_EDGE)
+            }
+        }
     }
 
     private fun decode(photo: MediaDocument, edge: Int, thumbnailFirst: Boolean): Bitmap? {
@@ -49,7 +67,11 @@ internal class GalleryImages(context: Context) {
     }
 
     private fun decodeImage(uri: Uri, edge: Int): Bitmap? = previewOrNull {
-        ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, uri)) { decoder, info, _ ->
+        decodeImage(ImageDecoder.createSource(resolver, uri), edge)
+    }
+
+    private fun decodeImage(source: ImageDecoder.Source, edge: Int): Bitmap =
+        ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
             val size = info.size
             val scale = edge.toFloat() / maxOf(size.width, size.height)
             if (scale < 1f) {
@@ -59,9 +81,8 @@ internal class GalleryImages(context: Context) {
                 )
             }
         }
-    }
 
-    private inline fun previewOrNull(block: () -> Bitmap): Bitmap? = try {
+    private inline fun previewOrNull(block: () -> Bitmap?): Bitmap? = try {
         block()
     } catch (_: IOException) {
         null
@@ -74,6 +95,7 @@ internal class GalleryImages(context: Context) {
     companion object {
         private const val THUMBNAIL_EDGE = 448
         private const val PREVIEW_EDGE = 2560
-        private val decodeSlots = Semaphore(2)
+        private val thumbnailSlots = Semaphore(2)
+        private val previewSlot = Semaphore(1)
     }
 }
