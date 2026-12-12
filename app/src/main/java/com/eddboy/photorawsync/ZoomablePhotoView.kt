@@ -59,10 +59,24 @@ class ZoomablePhotoView @JvmOverloads constructor(
         }
     }
 
-    internal fun showBitmap(bitmap: Bitmap?) {
+    internal fun showBitmap(bitmap: Bitmap?, preserveZoom: Boolean = false) {
+        val previous = drawable
+        if (!preserveZoom || previous == null || bitmap == null || width == 0 || height == 0) {
+            setImageBitmap(bitmap)
+            zoom = 1f
+            fitPhoto(width, height)
+            return
+        }
+
+        val oldScale = fitScale * zoom
+        val centerX = (width / 2f - leftEdge) / (previous.intrinsicWidth * oldScale)
+        val centerY = (height / 2f - topEdge) / (previous.intrinsicHeight * oldScale)
         setImageBitmap(bitmap)
-        zoom = 1f
-        fitPhoto(width, height)
+        val photo = requireNotNull(drawable)
+        fitScale = minOf(width.toFloat() / photo.intrinsicWidth, height.toFloat() / photo.intrinsicHeight)
+        leftEdge = width / 2f - centerX * photo.intrinsicWidth * fitScale * zoom
+        topEdge = height / 2f - centerY * photo.intrinsicHeight * fitScale * zoom
+        applyMatrix()
     }
 
     override fun onSizeChanged(width: Int, height: Int, oldWidth: Int, oldHeight: Int) {

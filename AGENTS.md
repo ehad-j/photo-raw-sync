@@ -15,7 +15,7 @@ Production Kotlin files are under `app/src/main/java/com/eddboy/photorawsync/`.
 - `CameraCards.kt` lists mounted removable storage, creates the device folder picker intent, and stores approved folders per card in `camera_cards`.
 - `MediaImporter.kt` scans source trees, copies media, checks for duplicates, and recovers interrupted imports. `FolderDocuments.kt` holds shared Storage Access Framework queries and media filtering.
 - `GalleryFragment.kt` shows a width-adaptive photo grid for the selected phone folder. `GalleryImages.kt` lists the folder's direct child photos and decodes previews off the main thread. `GalleryPhoto.kt` groups unique JPEG and RAW files with the same case-insensitive filename stem for the grid and viewer. `RafPreview.kt` reads the embedded JPEG range from seekable RAF files for the viewer, with Android's preview APIs as the fallback.
-- `ImageViewerActivity.kt` opens the selected photo in a ViewPager2 and lets the user switch between the JPEG and RAW versions of a pair. `ZoomablePhotoView.kt` handles zoom and pan and hands horizontal swipes to the pager when the image reaches its edge.
+- `ImageViewerActivity.kt` opens the selected photo in a ViewPager2 and lets the user switch between the JPEG and RAW versions of a pair. HQ is scoped to the selected page and decodes the original JPEG or embedded RAF preview at its native dimensions. `ZoomablePhotoView.kt` handles zoom and pan and hands horizontal swipes to the pager when the image reaches its edge.
 - `ImportHistory.kt` manages the SQLite copy journal in `import_history.db`.
 - `SyncSettingsDialog.kt` contains the deleted-files switch and history-clear confirmation. The home and Settings layouts are in `app/src/main/res/layout/`.
 

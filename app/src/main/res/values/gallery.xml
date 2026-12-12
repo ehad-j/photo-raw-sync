@@ -16,6 +16,9 @@
     <string name="viewer_back">Back to gallery</string>
     <string name="viewer_jpeg">JPEG</string>
     <string name="viewer_raw">RAW</string>
+    <string name="viewer_hq">HQ</string>
+    <string name="viewer_hq_description">High quality</string>
+    <string name="viewer_hq_unavailable">High-quality preview is unavailable for this photo.</string>
     <string name="viewer_position">%1$d / %2$d</string>
     <string name="viewer_photo_missing">This photo is no longer in the phone folder.</string>
     <string name="viewer_preview_unavailable">Preview unavailable for this photo.</string>

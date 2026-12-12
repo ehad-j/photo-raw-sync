@@ -1,5 +1,6 @@
 package com.eddboy.photorawsync
 
+import android.app.ActivityManager
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
@@ -17,6 +18,8 @@ import kotlin.math.roundToInt
 internal class GalleryImages(context: Context) {
     private val resolver = context.contentResolver
     private val documents = FolderDocuments(resolver)
+    private val fullResolutionByteLimit =
+        (context.getSystemService(ActivityManager::class.java)?.memoryClass ?: 128) * 1024L * 1024 * 2 / 3
     private val thumbnails = object : LruCache<MediaDocument, Bitmap>(16 * 1024 * 1024) {
         override fun sizeOf(key: MediaDocument, value: Bitmap): Int = value.allocationByteCount
     }
@@ -35,7 +38,22 @@ internal class GalleryImages(context: Context) {
         previewSlot.withPermit { decode(photo, PREVIEW_EDGE) }
     }
 
-    private fun decodeRafPreview(uri: Uri, edge: Int): Bitmap? = previewOrNull {
+    suspend fun fullResolution(photo: MediaDocument): Bitmap? = withContext(Dispatchers.IO) {
+        previewSlot.withPermit {
+            try {
+                val embedded = if (photo.name.endsWith(".raf", ignoreCase = true)) {
+                    decodeRafPreview(photo.uri, edge = null)
+                } else {
+                    null
+                }
+                embedded ?: decodeImage(photo.uri, edge = null)
+            } catch (_: OutOfMemoryError) {
+                null
+            }
+        }
+    }
+
+    private fun decodeRafPreview(uri: Uri, edge: Int?): Bitmap? = previewOrNull {
         resolver.openFileDescriptor(uri, "r")?.let { descriptor ->
             ParcelFileDescriptor.AutoCloseInputStream(descriptor).use { input ->
                 RafPreview.read(input.channel)
@@ -61,19 +79,27 @@ internal class GalleryImages(context: Context) {
         resolver.loadThumbnail(uri, Size(edge, edge), null)
     }
 
-    private fun decodeImage(uri: Uri, edge: Int): Bitmap? = previewOrNull {
+    private fun decodeImage(uri: Uri, edge: Int?): Bitmap? = previewOrNull {
         decodeImage(ImageDecoder.createSource(resolver, uri), edge)
     }
 
-    private fun decodeImage(source: ImageDecoder.Source, edge: Int): Bitmap =
+    private fun decodeImage(source: ImageDecoder.Source, edge: Int?): Bitmap =
         ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
             val size = info.size
-            val scale = edge.toFloat() / maxOf(size.width, size.height)
-            if (scale < 1f) {
-                decoder.setTargetSize(
-                    (size.width * scale).roundToInt().coerceAtLeast(1),
-                    (size.height * scale).roundToInt().coerceAtLeast(1)
-                )
+            if (edge == null) {
+                val bytesPerPixel = if (info.colorSpace?.isWideGamut == true) 8 else 4
+                val pixels = size.width.toLong() * size.height
+                if (pixels > fullResolutionByteLimit / bytesPerPixel) {
+                    throw IOException("Full-resolution image exceeds the viewer's memory budget")
+                }
+            } else {
+                val scale = edge.toFloat() / maxOf(size.width, size.height)
+                if (scale < 1f) {
+                    decoder.setTargetSize(
+                        (size.width * scale).roundToInt().coerceAtLeast(1),
+                        (size.height * scale).roundToInt().coerceAtLeast(1)
+                    )
+                }
             }
         }
 
