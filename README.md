@@ -1,12 +1,13 @@
 # PhotoRawSync
 
-PhotoRawSync is an Android app for importing original photos and videos from a camera memory card to a folder on your phone. It remembers what it has imported, so you can cull photos in Android Files or a gallery app and use the same card to bring in new shots later.
+PhotoRawSync is an Android app for importing original photos and videos from a camera memory card to a folder on your phone. You can browse your imports in the built-in Gallery. The app remembers what it has imported, so you can delete unwanted copies from your phone and use the same card to bring in new shots later.
 
 ## What it can do
 
 - Detect SD cards and USB drives that Android mounts as removable storage. Select a card to open Android’s folder picker at its `DCIM` folder. PhotoRawSync remembers the folder you approve for that card.
 - Scan the selected folder and its subfolders. Approve all of `DCIM` to import across camera folders, or select a single subfolder to limit the import. Manual folder selection works with any folder Android lets you open.
 - Copy original files into a phone folder you choose. PhotoRawSync compares file contents to recognize repeat imports and adds a numbered suffix when different files share a filename.
+- Browse destination photos in a thumbnail grid, tap to open a photo full-screen, pinch or double-tap to zoom, and swipe between photos. RAW files display when Android can provide a preview.
 - Adapt the layout to the available window width. Folder controls stack on narrow screens and sit side by side on wider foldable and tablet screens.
 
 ## Supported files
@@ -20,7 +21,8 @@ PhotoRawSync imports files Android identifies as photos or videos. It also recog
 
 1. Connect your card reader to your phone and select the card under **From SD card → Select device**. The first time, approve the folder in Android’s picker. To pick a source folder manually, tap **Choose a folder instead**.
 2. Under **To phone**, choose or create a folder for your imports.
-3. Tap **Sync**. When the import finishes, review and cull the copies in Android Files or your gallery app.
+3. Tap **Sync** to import the originals.
+4. Open **Gallery** to review the photos. Use Android Files or your gallery app to delete unwanted copies.
 
 ### Deleted files
 

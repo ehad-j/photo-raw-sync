@@ -12,4 +12,7 @@
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:windowLightNavigationBar">false</item>
     </style>
+    <style name="Theme.PhotoRawSync.Viewer" parent="Theme.PhotoRawSync">
+        <item name="android:windowBackground">@android:color/black</item>
+    </style>
 </resources>

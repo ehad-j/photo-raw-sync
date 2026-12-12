@@ -23,6 +23,7 @@ internal data class ImportProgress(
 
 internal class MediaImporter(private val context: Context) {
     private val resolver = context.contentResolver
+    private val documents = FolderDocuments(resolver)
 
     fun folderName(tree: Uri): String {
         val root = documentUri(tree, DocumentsContract.getTreeDocumentId(tree))
@@ -63,7 +64,7 @@ internal class MediaImporter(private val context: Context) {
         val destinationRoot = documentUri(destination, destinationId)
         val destinationFiles = folderOperation("Open the phone folder again and check that it is writable.") {
             folderName(destination)
-            children(destination, destinationId).associateByTo(mutableMapOf()) { it.name.lowercase(Locale.ROOT) }
+            documents.children(destination, destinationId).associateByTo(mutableMapOf()) { it.name.lowercase(Locale.ROOT) }
         }
 
         val media = folderOperation("Reconnect the SD card or select the card folder again.") {
@@ -141,7 +142,7 @@ internal class MediaImporter(private val context: Context) {
         val digests = mutableSetOf<String>()
         for (document in destinationFiles) {
             if (document.mime == Document.MIME_TYPE_DIR) continue
-            if (document.name.startsWith(STAGING_PREFIX) || MEDIA_STORE_TEMP_NAME.matches(document.name)) continue
+            if (document.isTemporary) continue
             if (document.size != null && null !in sourceSizes && document.size !in sourceSizes) continue
             digests.add(fingerprint(document))
         }
@@ -156,7 +157,7 @@ internal class MediaImporter(private val context: Context) {
         existingNames: Set<String>,
         history: ImportHistory
     ): MediaDocument {
-        val stageName = "$STAGING_PREFIX${UUID.randomUUID()}.part"
+        val stageName = "$IMPORT_STAGING_PREFIX${UUID.randomUUID()}.part"
         val pending = PendingImport(digest, file.name, stageName)
         history.begin(destinationKey, pending)
         val staging = DocumentsContract.createDocument(resolver, destinationRoot, STAGING_MIME, stageName)
@@ -254,7 +255,7 @@ internal class MediaImporter(private val context: Context) {
             currentCoroutineContext().ensureActive()
             val parent = remaining.removeFirst()
             if (!visited.add(parent)) continue
-            for (document in children(tree, parent)) {
+            for (document in documents.children(tree, parent)) {
                 if (document.mime == Document.MIME_TYPE_DIR) {
                     val childId = DocumentsContract.getDocumentId(document.uri)
                     if (tree.authority != destination.authority || childId != destinationId) {
@@ -266,26 +267,6 @@ internal class MediaImporter(private val context: Context) {
             }
         }
         return files
-    }
-
-    private fun children(tree: Uri, parentId: String): List<MediaDocument> {
-        val uri = DocumentsContract.buildChildDocumentsUriUsingTree(tree, parentId)
-        return resolver.query(uri, PROJECTION, null, null)?.use { cursor ->
-            if (cursor.extras.getBoolean(DocumentsContract.EXTRA_LOADING) ||
-                cursor.extras.getString(DocumentsContract.EXTRA_ERROR) != null
-            ) {
-                throw IOException("Folder listing unavailable")
-            }
-            buildList {
-                while (cursor.moveToNext()) {
-                    val id = cursor.getString(0)
-                    val name = cursor.getString(1)
-                    val mime = cursor.getString(2).orEmpty()
-                    val size = if (cursor.isNull(3)) null else cursor.getLong(3).takeIf { it >= 0 }
-                    add(MediaDocument(documentUri(tree, id), name, mime, size))
-                }
-            }
-        } ?: throw IOException("Could not read the folder")
     }
 
     private fun foldersOverlap(source: Uri, sourceId: String, destination: Uri, destinationId: String): Boolean {
@@ -312,22 +293,10 @@ internal class MediaImporter(private val context: Context) {
             throw SyncException(message, e)
         }
 
-    private data class MediaDocument(val uri: Uri, val name: String, val mime: String, val size: Long?) {
-        fun isMedia(): Boolean = mime.startsWith("image/") || mime.startsWith("video/") ||
-            name.substringAfterLast('.', "").lowercase(Locale.ROOT) in CAMERA_EXTENSIONS
-    }
-
     companion object {
         private val syncLock = Mutex()
         private const val STAGING_MIME = "application/octet-stream"
-        private const val STAGING_PREFIX = ".photorawsync-"
-        // MediaStore may leave trashed or pending items beside the active copies.
-        private val MEDIA_STORE_TEMP_NAME = Regex("""\.(pending|trashed)-\d+-.+""", RegexOption.IGNORE_CASE)
-        private val CAMERA_EXTENSIONS = setOf("raf", "jpg", "jpeg", "heif", "heic", "mov", "mp4")
-        private val PROJECTION = arrayOf(
-            Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME,
-            Document.COLUMN_MIME_TYPE, Document.COLUMN_SIZE
-        )
+
     }
 }
 

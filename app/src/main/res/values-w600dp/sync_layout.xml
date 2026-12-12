@@ -4,6 +4,7 @@
     <dimen name="sync_screen_top_padding">52dp</dimen>
     <dimen name="sync_folder_pair_top_margin">28dp</dimen>
     <dimen name="sync_settings_dialog_width">464dp</dimen>
+    <dimen name="gallery_column_width">144dp</dimen>
 
     <style name="Widget.PhotoRawSync.FolderPair" parent="">
         <item name="android:baselineAligned">false</item>

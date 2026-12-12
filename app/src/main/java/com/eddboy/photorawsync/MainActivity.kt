@@ -19,7 +19,9 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isVisible
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
+import com.google.android.material.tabs.TabLayout
 import com.google.android.material.textfield.MaterialAutoCompleteTextView
 import com.google.android.material.textfield.TextInputLayout
 import kotlinx.coroutines.CoroutineScope
@@ -44,6 +46,7 @@ class MainActivity : AppCompatActivity() {
     private var screenUpdates: Job? = null
     private var deviceChoices: List<Pair<String, String>> = emptyList()
     private var pendingCardId: String? = null
+    private var selectedTab = SYNC_TAB
 
     private val storageChanges = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -66,8 +69,8 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        setContentView(R.layout.activity_main)
-        val root = findViewById<View>(R.id.sync_screen)
+        setContentView(R.layout.activity_shell)
+        val root = findViewById<View>(R.id.app_shell)
         ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
             val safeArea = insets.getInsets(
                 WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
@@ -113,11 +116,44 @@ class MainActivity : AppCompatActivity() {
             }
         }
         render(model.state.value)
+        val tabs = findViewById<TabLayout>(R.id.main_tabs)
+        tabs.addOnTabSelectedListener(object : TabLayout.OnTabSelectedListener {
+            override fun onTabSelected(tab: TabLayout.Tab) = showTab(tab.position)
+            override fun onTabUnselected(tab: TabLayout.Tab) = Unit
+            override fun onTabReselected(tab: TabLayout.Tab) = Unit
+        })
+        if (savedInstanceState?.getInt(SELECTED_TAB) == GALLERY_TAB) {
+            tabs.getTabAt(GALLERY_TAB)?.select()
+        } else {
+            showTab(SYNC_TAB)
+        }
+    }
+
+    private fun showTab(position: Int) {
+        selectedTab = position
+        val showGallery = position == GALLERY_TAB
+        findViewById<View>(R.id.sync_screen).isVisible = !showGallery
+        findViewById<View>(R.id.gallery_container).isVisible = showGallery
+
+        val manager = supportFragmentManager
+        val existing = manager.findFragmentByTag(GALLERY_FRAGMENT)
+        if (existing == null && !showGallery) return
+        val transaction = manager.beginTransaction().setReorderingAllowed(true)
+        val gallery = existing ?: GalleryFragment().also {
+            transaction.add(R.id.gallery_container, it, GALLERY_FRAGMENT)
+        }
+        transaction.setMaxLifecycle(gallery, if (showGallery) Lifecycle.State.RESUMED else Lifecycle.State.STARTED)
+        transaction.commitNow()
+    }
+
+    internal fun chooseGalleryFolder() {
+        if (!model.state.value.busy) pickFolder(FolderRole.PHONE)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString(PENDING_CARD_ID, pendingCardId)
+        outState.putInt(SELECTED_TAB, selectedTab)
     }
 
     override fun onStart() {
@@ -252,5 +288,9 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         private const val PENDING_CARD_ID = "pending_camera_card_id"
+        private const val SELECTED_TAB = "selected_tab"
+        private const val GALLERY_FRAGMENT = "gallery"
+        private const val SYNC_TAB = 0
+        private const val GALLERY_TAB = 1
     }
 }

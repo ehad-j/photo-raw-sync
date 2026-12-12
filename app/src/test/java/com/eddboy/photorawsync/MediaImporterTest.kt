@@ -131,6 +131,27 @@ class MediaImporterTest {
     }
 
     @Test
+    fun galleryListsOnlyLivePhotosInTheSelectedPhoneFolder() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val phone = files.newFolder("phone")
+        val older = phone.resolve("older.JPG").apply { writeText("jpeg bytes") }
+        val newer = phone.resolve("newer.RAF").apply { writeText("raw bytes") }
+        assertTrue(older.setLastModified(1_700_000_000_000))
+        assertTrue(newer.setLastModified(1_700_000_001_000))
+        phone.resolve("video.MOV").writeText("video bytes")
+        phone.resolve(".trashed-1900000000-removed.JPG").writeText("trash")
+        phone.resolve(".pending-1900000000-pending.JPG").writeText("pending")
+        phone.resolve(".photorawsync-test.part").writeText("incomplete")
+        phone.resolve("subfolder.JPG").mkdir()
+        files.newFolder("other").resolve("other.JPG").writeText("other folder")
+        registerTestDocuments(context)
+
+        val destination = DocumentsContract.buildTreeDocumentUri(AUTHORITY, "phone")
+        val gallery = GalleryImages(context).list(destination)
+        assertEquals(listOf("newer.RAF", "older.JPG"), gallery.map { it.name })
+    }
+
+    @Test
     fun migratingHistoryPreservesCompletedImportsDuringRestoreAttempts() {
         val context = RuntimeEnvironment.getApplication()
         context.openOrCreateDatabase("import_history.db", Context.MODE_PRIVATE, null).use { db ->
@@ -232,6 +253,7 @@ class MediaImporterTest {
                             Document.COLUMN_DISPLAY_NAME -> file.name
                             Document.COLUMN_MIME_TYPE -> if (file.isDirectory) Document.MIME_TYPE_DIR else "application/octet-stream"
                             Document.COLUMN_SIZE -> file.length()
+                            Document.COLUMN_LAST_MODIFIED -> file.lastModified()
                             else -> null
                         })
                     }

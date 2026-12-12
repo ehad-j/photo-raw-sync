@@ -1,0 +1,19 @@
+<resources>
+    <dimen name="gallery_column_width">96dp</dimen>
+
+    <style name="ShapeAppearanceOverlay.PhotoRawSync.Thumbnail" parent="">
+        <item name="cornerSize">8dp</item>
+    </style>
+
+    <string name="gallery_tab">Gallery</string>
+    <string name="gallery_loading">Loading photos</string>
+    <string name="gallery_choose_folder">Choose a phone folder to see your photos.</string>
+    <string name="gallery_empty">No photos in this folder yet.</string>
+    <string name="gallery_folder_unavailable">Couldn’t read this folder. Choose it again to grant access.</string>
+    <string name="viewer_back">Back to gallery</string>
+    <string name="viewer_position">%1$d / %2$d</string>
+    <string name="viewer_photo_missing">This photo is no longer in the phone folder.</string>
+    <string name="viewer_preview_unavailable">Preview unavailable for this photo.</string>
+    <string name="viewer_zoom_in">Zoom in</string>
+    <string name="viewer_zoom_out">Zoom out</string>
+</resources>
