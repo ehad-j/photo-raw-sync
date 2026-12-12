@@ -14,6 +14,7 @@ import androidx.core.net.toUri
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.isVisible
 import androidx.recyclerview.widget.RecyclerView
 import androidx.viewpager2.widget.ViewPager2
@@ -29,6 +30,7 @@ class ImageViewerActivity : AppCompatActivity() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var pager: ViewPager2
     private var currentPhoto: Uri? = null
+    private var controlsVisible = true
     private var pageChanges: ViewPager2.OnPageChangeCallback? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -52,6 +54,7 @@ class ImageViewerActivity : AppCompatActivity() {
             return
         }
 
+        showControls(savedInstanceState?.getBoolean(CONTROLS_VISIBLE, true) ?: true)
         val images = GalleryImages(applicationContext)
         scope.launch {
             val photos = try {
@@ -71,7 +74,9 @@ class ImageViewerActivity : AppCompatActivity() {
             }
 
             findViewById<View>(R.id.viewer_loading).isVisible = false
-            pager.adapter = ViewerAdapter(photos, images, scope)
+            pager.adapter = ViewerAdapter(photos, images, scope) {
+                showControls(!controlsVisible)
+            }
             pager.setCurrentItem(index, false)
             showPhoto(photos, index)
             pageChanges = object : ViewPager2.OnPageChangeCallback() {
@@ -88,7 +93,21 @@ class ImageViewerActivity : AppCompatActivity() {
             getString(R.string.viewer_position, position + 1, photos.size)
     }
 
+    private fun showControls(visible: Boolean) {
+        controlsVisible = visible
+        findViewById<View>(R.id.viewer_controls).isVisible = visible
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        val systemBars = WindowInsetsCompat.Type.systemBars()
+        if (visible) {
+            controller.show(systemBars)
+        } else {
+            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(systemBars)
+        }
+    }
+
     private fun showMessage(message: Int) {
+        showControls(true)
         findViewById<View>(R.id.viewer_loading).isVisible = false
         findViewById<TextView>(R.id.viewer_message).apply {
             setText(message)
@@ -99,6 +118,7 @@ class ImageViewerActivity : AppCompatActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString(CURRENT_PHOTO, currentPhoto?.toString())
+        outState.putBoolean(CONTROLS_VISIBLE, controlsVisible)
     }
 
     override fun onDestroy() {
@@ -111,6 +131,7 @@ class ImageViewerActivity : AppCompatActivity() {
     companion object {
         private const val FOLDER = "destination_folder"
         private const val CURRENT_PHOTO = "current_photo"
+        private const val CONTROLS_VISIBLE = "controls_visible"
 
         internal fun intent(context: Context, folder: Uri, photo: Uri): Intent =
             Intent(context, ImageViewerActivity::class.java).putExtra(FOLDER, folder).setData(photo)
@@ -120,12 +141,15 @@ class ImageViewerActivity : AppCompatActivity() {
 private class ViewerAdapter(
     private val photos: List<MediaDocument>,
     private val images: GalleryImages,
-    private val scope: CoroutineScope
+    private val scope: CoroutineScope,
+    private val onPhotoTap: () -> Unit
 ) : RecyclerView.Adapter<ViewerAdapter.Page>() {
     override fun getItemCount(): Int = photos.size
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Page =
-        Page(LayoutInflater.from(parent.context).inflate(R.layout.item_viewer_photo, parent, false))
+        Page(LayoutInflater.from(parent.context).inflate(R.layout.item_viewer_photo, parent, false)).apply {
+            image.setOnClickListener { onPhotoTap() }
+        }
 
     override fun onBindViewHolder(holder: Page, position: Int) {
         val photo = photos[position]

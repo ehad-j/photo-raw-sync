@@ -61,12 +61,13 @@ class ZoomablePhotoView @JvmOverloads constructor(
 
     internal fun showBitmap(bitmap: Bitmap?) {
         setImageBitmap(bitmap)
-        fitPhoto()
+        zoom = 1f
+        fitPhoto(width, height)
     }
 
     override fun onSizeChanged(width: Int, height: Int, oldWidth: Int, oldHeight: Int) {
         super.onSizeChanged(width, height, oldWidth, oldHeight)
-        fitPhoto()
+        fitPhoto(oldWidth, oldHeight)
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -137,13 +138,15 @@ class ZoomablePhotoView @JvmOverloads constructor(
         }
     }
 
-    private fun fitPhoto() {
+    private fun fitPhoto(oldWidth: Int, oldHeight: Int) {
         val photo = drawable ?: return
         if (width == 0 || height == 0) return
+        val previousFit = fitScale
         fitScale = minOf(width.toFloat() / photo.intrinsicWidth, height.toFloat() / photo.intrinsicHeight)
-        zoom = 1f
-        leftEdge = 0f
-        topEdge = 0f
+        val ratio = fitScale / previousFit
+        // Preserve the centered part of a zoomed photo when controls change the viewport.
+        leftEdge = width / 2f - (oldWidth / 2f - leftEdge) * ratio
+        topEdge = height / 2f - (oldHeight / 2f - topEdge) * ratio
         applyMatrix()
     }
 
