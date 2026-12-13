@@ -32,10 +32,8 @@
             android:layout_height="wrap_content"
             android:layout_marginBottom="4dp"
             android:clipToPadding="false"
-            android:fadingEdgeLength="14dp"
             android:paddingStart="@dimen/sync_screen_gutter"
             android:paddingEnd="@dimen/sync_screen_gutter"
-            android:requiresFadingEdge="horizontal"
             android:scrollbars="none">
 
             <LinearLayout

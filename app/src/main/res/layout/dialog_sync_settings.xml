@@ -17,18 +17,18 @@
             android:layout_height="wrap_content"
             android:background="@drawable/metadata_group_background"
             android:orientation="vertical"
-            android:paddingHorizontal="16dp"
-            android:paddingBottom="12dp">
+            android:padding="12dp">
 
             <com.google.android.material.materialswitch.MaterialSwitch
                 android:id="@+id/skip_deleted_files"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:gravity="start|center_vertical"
                 android:minHeight="48dp"
                 android:text="@string/settings_skip_deleted"
-                android:textAppearance="?attr/textAppearanceBodyLarge"
+                android:textAppearance="?attr/textAppearanceTitleMedium"
                 android:textColor="?attr/colorOnSurface"
-                app:switchPadding="12dp" />
+                app:switchPadding="8dp" />
 
             <TextView
                 android:layout_width="match_parent"
