@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="utf-8"?>
+<com.eddboy.photorawsync.GalleryThumbnailView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/gallery_tile"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_margin="3dp"
+    android:foreground="?attr/selectableItemBackground">
+
+    <com.google.android.material.imageview.ShapeableImageView
+        android:id="@+id/gallery_thumbnail"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@color/sync_panel"
+        android:importantForAccessibility="no"
+        android:scaleType="centerCrop"
+        app:shapeAppearanceOverlay="@style/ShapeAppearanceOverlay.PhotoRawSync.Thumbnail" />
+
+    <ImageView
+        android:id="@+id/gallery_video_play"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:layout_gravity="center"
+        android:background="@drawable/gallery_format_background"
+        android:importantForAccessibility="no"
+        android:padding="8dp"
+        android:visibility="gone"
+        app:srcCompat="@drawable/ic_play"
+        app:tint="@android:color/white" />
+
+    <CheckBox
+        android:id="@+id/gallery_delete_check"
+        android:layout_width="32dp"
+        android:layout_height="32dp"
+        android:layout_gravity="center"
+        android:background="@drawable/gallery_format_background"
+        android:buttonTint="@android:color/white"
+        android:clickable="false"
+        android:focusable="false"
+        android:gravity="center"
+        android:importantForAccessibility="no"
+        android:minHeight="0dp"
+        android:minWidth="0dp"
+        android:visibility="gone" />
+
+    <TextView
+        android:id="@+id/gallery_rating_badge"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|start"
+        android:layout_margin="6dp"
+        android:background="@drawable/gallery_format_background"
+        android:importantForAccessibility="no"
+        android:includeFontPadding="false"
+        android:paddingHorizontal="6dp"
+        android:paddingVertical="3dp"
+        android:textColor="@android:color/white"
+        android:textSize="11sp"
+        android:textStyle="bold"
+        android:visibility="gone" />
+
+    <androidx.appcompat.widget.AppCompatImageView
+        android:id="@+id/gallery_rejected_badge"
+        android:layout_width="24dp"
+        android:layout_height="24dp"
+        android:layout_gravity="top|end"
+        android:layout_margin="6dp"
+        android:background="@drawable/gallery_format_background"
+        android:importantForAccessibility="no"
+        android:padding="2dp"
+        android:visibility="gone"
+        app:srcCompat="@drawable/ic_rejected"
+        app:tint="?attr/colorError" />
+
+    <TextView
+        android:id="@+id/gallery_format"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|start"
+        android:layout_marginHorizontal="6dp"
+        android:layout_marginBottom="6dp"
+        android:background="@drawable/gallery_format_background"
+        android:ellipsize="end"
+        android:importantForAccessibility="no"
+        android:includeFontPadding="false"
+        android:maxLines="1"
+        android:paddingHorizontal="6dp"
+        android:paddingVertical="3dp"
+        android:textColor="@android:color/white"
+        android:textSize="11sp"
+        android:textStyle="bold" />
+</com.eddboy.photorawsync.GalleryThumbnailView>

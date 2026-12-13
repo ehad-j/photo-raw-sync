@@ -4,6 +4,8 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import androidx.core.database.sqlite.transaction
+import java.io.IOException
 
 internal class ImportHistory(context: Context) :
     SQLiteOpenHelper(context, "import_history.db", null, 3) {
@@ -62,6 +64,23 @@ internal class ImportHistory(context: Context) :
             "destination = ? AND digest = ? AND imported = 1", arrayOf(destination, digest)
         )
     }
+
+    fun rememberArchivedCopy(destination: String, digest: String, name: String) =
+        writableDatabase.transaction {
+            insertWithOnConflict("imports", null, ContentValues().apply {
+                put("destination", destination)
+                put("digest", digest)
+                put("original_name", name)
+                put("imported", 1)
+            }, SQLiteDatabase.CONFLICT_IGNORE)
+
+            val updated = update(
+                "imports", ContentValues().apply { put("skip_missing", 1) },
+                "destination = ? AND digest = ? AND imported = 1 AND staging_name IS NULL",
+                arrayOf(destination, digest)
+            )
+            if (updated == 0) throw IOException("The copy journal still has a pending import for this file")
+        }
 
     fun pending(destination: String): List<PendingImport> =
         readableDatabase.rawQuery(

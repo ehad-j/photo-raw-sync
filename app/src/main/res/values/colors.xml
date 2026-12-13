@@ -7,4 +7,5 @@
     <color name="sync_on_surface_variant">#C6C3C0</color>
     <color name="sync_outline">#85817A</color>
     <color name="sync_panel">#24252A</color>
+    <color name="viewer_menu_scrim">#B3000000</color>
 </resources>

@@ -2,7 +2,7 @@
 
 ## Project context
 
-PhotoRawSync is a single-module Android app that copies original photos and videos from a camera card or an approved source folder into a phone folder. Sync runs when the user taps **Sync**. The current workflow uses Android Files or a gallery app to cull the imported files. In-app viewing and ratings are planned. See [README.md](README.md) for the user-facing workflow.
+PhotoRawSync is a single-module Android app that copies original photos and videos from a camera card or an approved source folder into a phone folder. Sync runs when the user taps **Sync**. The built-in **Gallery** tab shows photos and videos from the selected destination. The viewer supports ratings and rejection, and the Rejected gallery supports restoration and permanent deletion. See [README.md](README.md) for the user-facing workflow.
 
 The app uses Kotlin, Android Views and XML, AppCompat, Material 3, and coroutines. The module is `:app` and the package is `com.eddboy.photorawsync`. [app/build.gradle.kts](app/build.gradle.kts) defines Android 10 as the minimum (`minSdk 29`) and currently compiles against and targets SDK 37. Dependencies are in [gradle/libs.versions.toml](gradle/libs.versions.toml).
 
@@ -10,22 +10,38 @@ The app uses Kotlin, Android Views and XML, AppCompat, Material 3, and coroutine
 
 Production Kotlin files are under `app/src/main/java/com/eddboy/photorawsync/`.
 
-- `MainActivity.kt` binds the home screen, launches Android folder pickers, and refreshes the device list when storage changes.
+- `MainActivity.kt` hosts the Sync and Gallery tabs, launches Android folder pickers, and refreshes the device list when storage changes.
 - `SyncViewModel.kt` owns screen state and runs sync and history operations on the IO dispatcher. It stores folder selections, source mode, and the **Skip deleted files** preference in `folders`.
 - `CameraCards.kt` lists mounted removable storage, creates the device folder picker intent, and stores approved folders per card in `camera_cards`.
-- `MediaImporter.kt` scans source trees, copies media, checks for duplicates, and recovers interrupted imports.
-- `ImportHistory.kt` manages the SQLite copy journal in `import_history.db`.
+- `MediaImporter.kt` scans source trees, copies media, checks for duplicates, and recovers interrupted imports. `FolderDocuments.kt` holds shared Storage Access Framework queries and media filtering.
+- `GalleryFragment.kt` binds the width-adaptive grid, filters, thumbnail badges, and bottom deletion bar. `GalleryItem.kt` groups JPEG/RAW variants into a tile and a viewer page.
+- `GalleryImages.kt` lists destination media and decodes thumbnails and viewer images off the main thread. `RafPreview.kt` validates and reads the embedded JPEG byte range from a seekable RAF.
+- `GalleryRatings.kt` loads and saves ratings and rejection state through `GalleryRatingStore.kt`. `RatingFilter.kt` defines `GallerySelection`, which combines media-type, rating, and Rejected filters.
+- `ImageViewerActivity.kt` hosts the viewer and assembles the three-dot menu. `ViewerAction.kt` defines file handoffs and `ViewerMenuView.kt` renders the options. `ViewerAdapter.kt` binds photo and video pages, and `ZoomablePhotoView.kt` handles zoom, pan, and swiping at the image edge.
+- `MediaInfoReader.kt` reads image EXIF and video container metadata off the main thread. `MediaInfoSheet.kt` displays it for the selected viewer file and observes the actual decoded bitmap or video size from `ViewerAdapter`.
+- `ViewerVideoPage.kt` plays destination video URIs with Media3. Only the selected, attached video page starts a player. Leaving that page or stopping the activity releases playback resources.
+- `ImportHistory.kt` manages the SQLite copy journal in `import_history.db`. `RejectedMoves.kt` handles archive moves and restoration, and `RejectedDeletes.kt` handles permanent deletion.
 - `SyncSettingsDialog.kt` contains the deleted-files switch and history-clear confirmation. The home and Settings layouts are in `app/src/main/res/layout/`.
 
 ## Storage and sync behavior
 
 - Keep using the Storage Access Framework and persisted tree URI grants. The source needs read access and the destination needs read and write access. A manual source, a phone folder, and a remembered device folder can share the same grant, so check all references before releasing it.
 - Device mode lists volumes Android reports as mounted removable storage, including read-only cards. It opens at `DCIM` and accepts that folder or a descendant on the selected card. Manual mode accepts any approved source tree. Treat camera subfolder names as arbitrary and scan recursively.
-- The importer accepts image and video MIME types and falls back to the extensions listed in `MediaImporter.CAMERA_EXTENSIONS`. Importing a format is a byte-copy operation and is separate from viewing it.
+- The importer accepts image and video MIME types and falls back to the extensions listed in `FolderDocuments.kt`. Importing a format is a byte-copy operation and is separate from viewing it.
 - Imported files go directly into the chosen destination folder. SHA-256 content digests identify repeat imports per destination tree URI. Different files can have the same name, so preserve the numeric suffix behavior for collisions.
 - **Skip deleted files** is on by default. A completed import stays in history even after the phone copy is removed. With the switch off, sync compares current destination contents so it can restore missing files while skipping copies already present.
-- **Clear deleted history** clears deletion suppression across destinations while retaining the copy journal. Later syncs recheck affected files and resume tracking when a copy is found or restored. Sync and history clearing share a mutex.
+- **Clear deleted history** resets deletion suppression across destinations while retaining the copy journal. Later syncs recheck affected files and resume tracking when a copy is found or restored. Sync, history clearing, archive moves, and permanent deletion share `destinationOperations`. Sync recognizes content in `_rejected` with either skip-deleted setting.
 - Preserve the staged-write sequence. The importer records the temporary file, copies and verifies it, marks it ready, publishes it under its final name, then finishes the journal entry. Retry logic reconciles interrupted stages. The current schema is version 3 and has migrations from versions 1 and 2.
+
+## Gallery and viewer behavior
+
+- `GalleryFilter.kt` defines the **All**, **Photos**, and **Videos** buttons. The separate **Rating** menu and **Rejected** toggle combine with that choice in `GallerySelection`. The filter state survives tab switches and configuration changes.
+- The main Gallery lists active media from the destination root. Rejected includes marked media and files in `_rejected`. The viewer opens the current filtered list and keeps its page order while ratings or reject status change. Pairing uses the case-insensitive filename stem and exactly one JPEG and one RAW. Ambiguous matches get separate tiles. Paired tiles prefer the JPEG thumbnail and sort by the newer modification time.
+- Square grid tiles use center crop. The longest decoded edge is capped at 640 px for thumbnails and 2,560 px in the standard viewer. JPEG thumbnails come from the original JPEG because Android's provider can supply an embedded thumbnail with black padding. RAF previews use the larger embedded JPEG when available. Android's preview APIs cover other supported formats and fallback cases. Video thumbnails use the storage provider or a scaled frame extracted with MediaMetadataRetriever.
+- Thumbnails use a 16 MiB memory cache and a separate decode limit from the viewer. Standard and HQ viewer decodes share one permit. HQ uses the original JPEG or embedded RAF preview at its native resolution within the viewer's memory budget. If HQ is unavailable, the viewer returns to the standard preview.
+- The viewer menu combines **Show rating** or **Hide rating**, **View info**, and the file handoffs for the active JPEG, RAW, or video. **Open with** launches Android’s app picker. **Share** opens the sharesheet. Both handoffs grant temporary read access to the active file. The menu scrolls when needed and closes on Back, an outside tap, or a file or fullscreen change.
+- The JPEG or RAW preference carries across paired pages. A single tap toggles the viewer controls and system bars, and the fullscreen state persists across swipes. HQ applies to the current page, preserves zoom when swapping resolutions, and resets when a different page is selected.
+- **View info** uses stored orientation to display original dimensions where available. The displayed size is the actual decoded photo bitmap or rendered video frame for the active URI and updates if a preview finishes loading. Keep these values separate from file size and display zoom. Use the file’s modified time as the fallback when metadata has no readable capture timestamp.
 
 ## Layout and verification
 
@@ -38,9 +54,19 @@ Run the Gradle wrapper from the project root. Use `.\gradlew.bat` on Windows. Th
 ```
 
 - `CameraCardsTest` covers mounted-card filtering, initial picker location, and reuse of a persisted approval.
-- `MediaImporterTest` covers deletion tracking, restoring missing media, duplicate and filename handling, and migration of the import journal. These tests run on the host with Robolectric at API 29.
+- `MediaImporterTest` exercises SAF imports, journal and ratings migrations, duplicate detection, gallery filtering and pairing, reject and restore moves, partial failures, permanent deletion, and resync behavior. It runs on the host with Robolectric at API 29.
+- `ViewerActionsTest` covers the Share and Open with intents and temporary read grants. `MediaInfoReaderTest` covers EXIF fields, recorded timestamp parsing, and dimension orientation.
+- `RafPreviewTest` covers reading the embedded JPEG range from a large RAF and rejecting invalid ranges.
+- Check the Gallery and viewer at Fold cover and inner widths with real camera files. Exercise paired and standalone files, mixed photo and video paging, fullscreen, HQ reset, and metadata for the active variant. For culling, verify Reject and Undo, filtered deletion and cancellation, and the bottom controls on the cover display.
+- Check video visibility and playback separately. The Fold emulator rejected a 3840 × 2880 10-bit HEVC clip at decode time, so use a compatible H.264 sample to verify playback controls there.
 - A virtual SD card can exercise detection, the Android picker, and saved grants on an emulator. Use a physical phone and reader to verify hardware compatibility.
 
-## Planned culling features
+## Ratings and culling
 
-The next feature discussed is an in-app viewer for JPEG and RAW files with zoom and star ratings. API 29 is sufficient for JPEG decoding, displaying RAW previews, and storing ratings locally. A paired JPEG or an embedded preview is a practical starting point for RAW culling. Test preview resolution with real samples for zoomed focus checks. Full-resolution RAW rendering would use a dedicated decoder and needs camera and format coverage testing. Use a stable photo identity for ratings so that renaming a file preserves its rating.
+- `media_ratings.db` stores ratings and rejection state per destination. A JPEG/RAW pair shares one rating and rejection state. Background fingerprints let the app recover unambiguous renames. Tapping the selected star again clears the rating.
+- Reject moves the files into `_rejected`, updates their document aliases in the viewer, and advances. **Undo** and **Restore to Gallery** use the same restore path. Opening Rejected attempts to finish earlier marked moves. Keep paired files together and preserve both files when a target name conflicts.
+- **Delete all** and long-press selection apply to archived items shown by the current filters. The bottom bar switches to selection controls during long-press selection. The confirmation counts gallery items and physical files separately. `RejectedDeletes.kt` revalidates the files inside `_rejected`, records fingerprints in import history before deletion, and removes rating aliases after successful deletes. A remaining variant stays available for retry if a paired deletion fails partway through.
+
+## RAW rendering
+
+RAF previews, including HQ, use the camera-rendered embedded JPEG with its Film Simulation. Full-resolution sensor decoding would need a dedicated decoder such as LibRaw. Verify camera and compression coverage, render time, and peak memory on a physical device before adding it.

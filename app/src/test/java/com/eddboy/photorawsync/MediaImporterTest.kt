@@ -22,6 +22,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowContentResolver
 import java.io.File
+import java.io.FileNotFoundException
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [29], manifest = Config.NONE)
@@ -131,6 +132,65 @@ class MediaImporterTest {
     }
 
     @Test
+    fun galleryListsOnlyLiveMediaInTheSelectedPhoneFolder() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val phone = files.newFolder("phone")
+        val older = phone.resolve("older.JPG").apply { writeText("jpeg bytes") }
+        val newer = phone.resolve("newer.RAF").apply { writeText("raw bytes") }
+        assertTrue(older.setLastModified(1_700_000_000_000))
+        assertTrue(newer.setLastModified(1_700_000_001_000))
+        val clip = phone.resolve("clip.MP4").apply { writeText("video bytes") }
+        assertTrue(clip.setLastModified(1_700_000_002_000))
+        phone.resolve(".pending-1900000000-clip.MOV").writeText("pending video")
+        phone.resolve("notes.txt").writeText("other file")
+        phone.resolve(".trashed-1900000000-removed.JPG").writeText("trash")
+        phone.resolve(".pending-1900000000-pending.JPG").writeText("pending")
+        phone.resolve(".photorawsync-test.part").writeText("incomplete")
+        phone.resolve("subfolder.JPG").mkdir()
+        files.newFolder("other").resolve("other.JPG").writeText("other folder")
+        registerTestDocuments(context)
+
+        val destination = DocumentsContract.buildTreeDocumentUri(AUTHORITY, "phone")
+        val gallery = GalleryImages(context).list(destination)
+        assertEquals(listOf("clip.MP4", "newer.RAF", "older.JPG"), gallery.map { it.primary.name })
+        assertEquals(gallery, GalleryFilter.ALL.applyTo(gallery))
+        assertEquals(listOf("newer.RAF", "older.JPG"), GalleryFilter.PHOTOS.applyTo(gallery).map { it.primary.name })
+        assertEquals(listOf("clip.MP4"), GalleryFilter.VIDEOS.applyTo(gallery).map { it.primary.name })
+    }
+
+    @Test
+    fun galleryGroupsMatchingJpegAndRawVersionsWithoutGuessingAtAmbiguousNames() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val phone = files.newFolder("phone")
+        val pairs = listOf(
+            "first.JPG" to "first.RAF",
+            "SECOND.jpeg" to "second.dng",
+            "third.jpg" to "third.NEF"
+        )
+        for ((jpeg, raw) in pairs) {
+            phone.resolve(jpeg).writeText("jpeg bytes")
+            phone.resolve(raw).writeText("raw bytes")
+        }
+        registerTestDocuments(context)
+        val destination = DocumentsContract.buildTreeDocumentUri(AUTHORITY, "phone")
+        val images = GalleryImages(context)
+        val paired = images.list(destination)
+
+        assertEquals(3, paired.size)
+        assertEquals(paired, GalleryFilter.PHOTOS.applyTo(paired))
+        assertEquals(pairs.toMap(), paired.associate { it.variant(false).name to it.variant(true).name })
+        assertTrue(paired.all { it.contains(it.variant(true).uri) })
+
+        val ambiguous = setOf("conflict.JPG", "conflict.RAF", "conflict.DNG")
+        val standalone = setOf("single.RAF", "single (1).JPG")
+        for (name in ambiguous + standalone) phone.resolve(name).writeText("other bytes")
+
+        val gallery = images.list(destination)
+        assertEquals(8, gallery.size)
+        assertEquals(ambiguous + standalone, gallery.filter { it.rawAlternative == null }.map { it.primary.name }.toSet())
+    }
+
+    @Test
     fun migratingHistoryPreservesCompletedImportsDuringRestoreAttempts() {
         val context = RuntimeEnvironment.getApplication()
         context.openOrCreateDatabase("import_history.db", Context.MODE_PRIVATE, null).use { db ->
@@ -171,8 +231,389 @@ class MediaImporterTest {
         }
     }
 
-    private fun registerTestDocuments(context: Context) {
-        val provider = TestDocuments(files.root)
+    @Test
+    fun pairRatingsSurviveReopeningAndClearThroughEitherVariant() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val phone = files.newFolder("rated-phone")
+        val jpg = phone.resolve("photo.jpg").apply { writeText("jpeg bytes") }
+        registerTestDocuments(context)
+        val destination = DocumentsContract.buildTreeDocumentUri(AUTHORITY, phone.name)
+        val images = GalleryImages(context)
+        val ratings = GalleryRatings(context)
+        val single = images.list(destination).single()
+        ratings.toggleRating(destination, single, 4).await()
+
+        phone.resolve("photo.raf").writeText("raw bytes")
+        val pair = images.list(destination).single()
+        assertEquals("photo.raf", pair.variant(true).name)
+        ratings.reconcile(destination, listOf(pair))
+        assertEquals(4, GalleryRatings(context).applyTo(destination, listOf(pair)).single().rating)
+        val otherFolder = DocumentsContract.buildTreeDocumentUri(AUTHORITY, "different-phone")
+        assertEquals(null, ratings.applyTo(otherFolder, listOf(pair)).single().rating)
+
+        assertTrue(jpg.delete())
+        val raw = images.list(destination).single()
+        assertEquals(4, ratings.applyTo(destination, listOf(raw)).single().rating)
+        ratings.toggleRating(destination, raw, 4).await()
+        assertEquals(null, ratings.applyTo(destination, listOf(raw)).single().rating)
+        GalleryRatingStore(context).use { assertTrue(it.read(destination).isEmpty()) }
+    }
+
+    @Test
+    fun ratingsFollowRenamesAndIgnoreDifferentFilesOfTheSameSize() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val phone = files.newFolder("renamed-phone")
+        val original = phone.resolve("original.mp4").apply { writeText("first stream") }
+        registerTestDocuments(context)
+        val destination = DocumentsContract.buildTreeDocumentUri(AUTHORITY, phone.name)
+        val images = GalleryImages(context)
+        val ratings = GalleryRatings(context)
+        val items = images.list(destination)
+        ratings.toggleRating(destination, items.single(), 5).await()
+        ratings.reconcile(destination, items)
+
+        assertTrue(original.renameTo(phone.resolve("renamed.mp4")))
+        original.writeText("other stream")
+        assertTrue(original.setLastModified(System.currentTimeMillis() + 10_000))
+        val renamed = images.list(destination)
+        ratings.reconcile(destination, renamed)
+
+        val byName = ratings.applyTo(destination, renamed).associate { it.primary.name to it.rating }
+        assertEquals(mapOf("original.mp4" to null, "renamed.mp4" to 5), byName)
+    }
+
+    @Test
+    fun ratingAndMediaFiltersCombineWhileAnOpenSelectionStaysStable() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val phone = files.newFolder("filtered-phone")
+        phone.resolve("photo.jpg").writeText("jpeg bytes")
+        phone.resolve("clip.mp4").writeText("video bytes")
+        phone.resolve("second.mp4").writeText("second video")
+        registerTestDocuments(context)
+        val destination = DocumentsContract.buildTreeDocumentUri(AUTHORITY, phone.name)
+        val items = GalleryImages(context).list(destination)
+        val clip = items.single { it.primary.name == "clip.mp4" }
+        val second = items.single { it.primary.name == "second.mp4" }
+        val ratings = GalleryRatings(context)
+        val unratedVideos = GallerySelection(GalleryFilter.VIDEOS, RatingFilter.UNRATED)
+        val opened = unratedVideos.applyTo(ratings.applyTo(destination, items))
+        assertEquals(setOf(clip, second), opened.toSet())
+
+        val earlier = ratings.toggleRating(destination, clip, 1)
+        ratings.toggleRating(destination, clip, 4).await()
+        earlier.await()
+        val updated = ratings.applyTo(destination, items)
+        assertEquals(listOf(second), unratedVideos.applyTo(updated))
+        assertEquals(setOf(clip, second), opened.toSet())
+        assertEquals(listOf("clip.mp4"), GallerySelection(GalleryFilter.VIDEOS, RatingFilter.FOUR)
+            .applyTo(updated).map { it.primary.name })
+        assertTrue(GallerySelection(GalleryFilter.PHOTOS, RatingFilter.FOUR).applyTo(updated).isEmpty())
+        assertEquals(opened.map { it.primary.uri }, unratedVideos.applyTo(updated, keepOpen = clip.primary.uri)
+            .map { it.primary.uri })
+    }
+
+    @Test
+    fun rejectingAPairHidesItFromTheGalleryAndKeepsItsRatingUntilTheStarIsTappedAgain() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val phone = files.newFolder("culled-phone")
+        phone.resolve("photo.jpg").writeText("jpeg bytes")
+        phone.resolve("photo.raf").writeText("raw bytes")
+        registerTestDocuments(context)
+        val destination = DocumentsContract.buildTreeDocumentUri(AUTHORITY, phone.name)
+        val items = GalleryImages(context).list(destination)
+        val pair = items.single()
+        val ratings = GalleryRatings(context)
+
+        ratings.toggleRating(destination, pair, 5).await()
+        ratings.setRejected(destination, pair, true).await()
+        val rejected = GalleryRatings(context).applyTo(destination, items)
+        assertEquals(CullingState(stars = 5, rejected = true), rejected.single().cullingState)
+        assertTrue(GallerySelection().applyTo(rejected).isEmpty())
+        assertEquals(rejected, GallerySelection(rejectedOnly = true).applyTo(rejected))
+
+        ratings.toggleRating(destination, GalleryItem(requireNotNull(pair.rawAlternative)), 5).await()
+        assertEquals(CullingState(rejected = true), ratings.applyTo(destination, items).single().cullingState)
+
+        ratings.setRejected(destination, pair, false).await()
+        val restored = ratings.applyTo(destination, items)
+        assertEquals(items, GallerySelection().applyTo(restored))
+        assertTrue(GallerySelection(rejectedOnly = true).applyTo(restored).isEmpty())
+        assertEquals(setOf("photo.jpg", "photo.raf"), phone.list()!!.toSet())
+    }
+
+    @Test
+    fun migratingRatingsPreservesStarsAndDocumentAliases() {
+        val context = RuntimeEnvironment.getApplication()
+        val destination = DocumentsContract.buildTreeDocumentUri(AUTHORITY, "v1-ratings")
+        context.openOrCreateDatabase("media_ratings.db", Context.MODE_PRIVATE, null).use { db ->
+            db.execSQL("CREATE TABLE ratings (id INTEGER PRIMARY KEY, folder TEXT NOT NULL, stars INTEGER NOT NULL)")
+            db.execSQL(
+                """
+                CREATE TABLE rated_documents (
+                    rating_id INTEGER NOT NULL REFERENCES ratings(id) ON DELETE CASCADE,
+                    uri TEXT NOT NULL, size INTEGER, modified INTEGER NOT NULL, digest TEXT,
+                    PRIMARY KEY (rating_id, uri)
+                )
+                """.trimIndent()
+            )
+            db.execSQL("INSERT INTO ratings VALUES (12, ?, 4)", arrayOf(destination.toString()))
+            db.execSQL("INSERT INTO rated_documents VALUES (12, 'old.jpg', 15, 20, 'fingerprint')")
+            db.version = 1
+        }
+
+        GalleryRatingStore(context).use { store ->
+            val record = store.read(destination).single()
+            assertEquals(12L, record.ratingId)
+            assertEquals(CullingState(stars = 4), record.state)
+            assertEquals("old.jpg", record.uri)
+            assertEquals("fingerprint", record.digest)
+        }
+    }
+
+    @Test
+    fun rejectingAPairMovesItImmediatelyAndUndoRestoresItWithItsRating() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val card = files.newFolder("move-card")
+        val phone = files.newFolder("move-phone")
+        card.resolve("photo.jpg").writeText("jpeg bytes")
+        card.resolve("photo.raf").writeText("raw bytes")
+        registerTestDocuments(context)
+        val source = DocumentsContract.buildTreeDocumentUri(AUTHORITY, card.name)
+        val destination = DocumentsContract.buildTreeDocumentUri(AUTHORITY, phone.name)
+        val importer = MediaImporter(context)
+        assertEquals(2, importer.sync(source, destination) {}.copied)
+
+        val images = GalleryImages(context)
+        val ratings = GalleryRatings(context)
+        val moves = RejectedMoves(context, ratings)
+        val original = images.list(destination).single()
+        ratings.toggleRating(destination, original, 4).await()
+        val moved = moves.reject(destination, original.copy(rating = 4))
+
+        val archived = ratings.applyTo(destination, images.list(destination)).single()
+        assertEquals(archived, moved)
+        assertTrue(archived.primary.uri != original.primary.uri)
+        assertTrue(archived.archived)
+        assertTrue(archived.rejected)
+        assertEquals(4, archived.rating)
+        assertEquals(setOf("photo.jpg", "photo.raf"), phone.resolve("_rejected").list()!!.toSet())
+        assertFalse(phone.resolve("photo.jpg").exists())
+        assertEquals(0, importer.sync(source, destination, skipDeletedFiles = false) {}.copied)
+        importer.clearDeletedHistory()
+        assertEquals(0, importer.sync(source, destination) {}.copied)
+
+        val undone = moves.restore(destination, moved)
+        val restored = ratings.applyTo(destination, images.list(destination)).single()
+        assertEquals(restored, undone)
+        assertEquals(original.primary.uri, restored.primary.uri)
+        assertFalse(restored.hasArchivedFiles)
+        assertFalse(restored.rejected)
+        assertEquals(4, restored.rating)
+        assertEquals("jpeg bytes", phone.resolve("photo.jpg").readText())
+        assertEquals("raw bytes", phone.resolve("photo.raf").readText())
+        assertTrue(phone.resolve("_rejected").list()!!.isEmpty())
+    }
+
+    @Test
+    fun aFailedAutomaticRejectionReturnsThePairToTheActiveGallery() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val phone = files.newFolder("reject-rollback")
+        phone.resolve("photo.jpg").writeText("jpeg bytes")
+        phone.resolve("photo.raf").writeText("raw bytes")
+        registerTestDocuments(context) { file, target ->
+            file.name == "photo.raf" && target.name == "_rejected"
+        }
+        val destination = DocumentsContract.buildTreeDocumentUri(AUTHORITY, phone.name)
+        val images = GalleryImages(context)
+        val ratings = GalleryRatings(context)
+        val original = images.list(destination).single()
+        ratings.toggleRating(destination, original, 3).await()
+        val failure = runCatching { RejectedMoves(context, ratings).reject(destination, original) }.exceptionOrNull()
+        assertTrue(failure is FileNotFoundException || failure is RejectedMoveException)
+
+        val item = ratings.applyTo(destination, images.list(destination)).single()
+        assertFalse(item.rejected)
+        assertFalse(item.hasArchivedFiles)
+        assertEquals(3, item.rating)
+        assertTrue(phone.resolve("photo.jpg").isFile)
+        assertTrue(phone.resolve("photo.raf").isFile)
+        assertTrue(phone.resolve("_rejected").list()!!.isEmpty())
+    }
+
+    @Test
+    fun interruptedPairCanBeRetriedWithoutMovingItsArchivedVariantAgain() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val phone = files.newFolder("split-phone")
+        phone.resolve("pair.jpg").writeText("jpeg bytes")
+        phone.resolve("pair.raf").writeText("raw bytes")
+        var blockMoves = true
+        registerTestDocuments(context) { file, target ->
+            blockMoves && (file.name == "pair.raf" || target == phone)
+        }
+        val destination = DocumentsContract.buildTreeDocumentUri(AUTHORITY, phone.name)
+        val images = GalleryImages(context)
+        val ratings = GalleryRatings(context)
+        val mover = RejectedMoves(context, ratings)
+        val pair = images.list(destination).single()
+        ratings.toggleRating(destination, pair, 3).await()
+        ratings.setRejected(destination, pair, true).await()
+
+        val result = mover.move(destination, ratings.applyTo(destination, images.list(destination)))
+        assertEquals(0, result.moved)
+        assertEquals(1, result.failed)
+        assertTrue(phone.resolve("_rejected/pair.jpg").exists())
+        assertTrue(phone.resolve("pair.raf").exists())
+        val split = ratings.applyTo(destination, images.list(destination)).single()
+        assertTrue(split.hasArchivedFiles)
+        assertFalse(split.archived)
+        assertEquals(3, split.rating)
+
+        blockMoves = false
+        assertEquals(RejectedMoveSummary(1, 0, null), mover.move(destination, listOf(split)))
+        val moved = ratings.applyTo(destination, images.list(destination)).single()
+        assertTrue(moved.archived)
+        assertEquals(3, moved.rating)
+        assertEquals(setOf("pair.jpg", "pair.raf"), phone.resolve("_rejected").list()!!.toSet())
+    }
+
+    @Test
+    fun movePreservesBothCopiesWhenTheRejectedFolderContainsANameCollision() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val phone = files.newFolder("collision-phone")
+        val archived = phone.resolve("_rejected").apply { mkdir() }
+        phone.resolve("photo.jpg").writeText("root jpeg")
+        archived.resolve("photo.jpg").writeText("archived jpeg")
+        registerTestDocuments(context)
+
+        val destination = DocumentsContract.buildTreeDocumentUri(AUTHORITY, phone.name)
+        val images = GalleryImages(context)
+        val ratings = GalleryRatings(context)
+        val original = images.list(destination).single { !it.archived }
+        ratings.setRejected(destination, original, true).await()
+        val items = ratings.applyTo(destination, images.list(destination))
+        val result = RejectedMoves(context, ratings).move(destination, items)
+
+        assertEquals(RejectedMoveSummary(0, 1, R.string.cull_move_conflict), result)
+        assertEquals("root jpeg", phone.resolve("photo.jpg").readText())
+        assertEquals("archived jpeg", archived.resolve("photo.jpg").readText())
+    }
+
+    @Test
+    fun syncRecognizesFilesAlreadyInRejectedWithoutAnImportRecord() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val card = files.newFolder("archive-card")
+        val phone = files.newFolder("archive-phone")
+        card.resolve("photo.jpg").writeText("camera jpeg")
+        val rejected = phone.resolve("_rejected").apply { mkdir() }
+        rejected.resolve("photo.jpg").writeText("camera jpeg")
+        registerTestDocuments(context)
+        val source = DocumentsContract.buildTreeDocumentUri(AUTHORITY, card.name)
+        val destination = DocumentsContract.buildTreeDocumentUri(AUTHORITY, phone.name)
+
+        val progress = MediaImporter(context).sync(source, destination) {}
+        assertEquals(0, progress.copied)
+        assertEquals(1, progress.skipped)
+        assertFalse(phone.resolve("photo.jpg").exists())
+    }
+
+    @Test
+    fun deletingAnArchivedPairAndVideoKeepsUnselectedFilesAndHonorsSkipDeleted() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val phone = files.newFolder("delete-phone")
+        val card = files.newFolder("delete-card")
+        val archive = phone.resolve("_rejected").apply { mkdir() }
+        for (name in listOf("shot.jpg", "shot.raf", "clip.mp4")) {
+            card.resolve(name).writeText("original bytes for $name")
+            archive.resolve(name).writeText("original bytes for $name")
+        }
+        archive.resolve("keep.jpg").writeText("keep archive")
+        val root = phone.resolve("keep-root.jpg").apply { writeText("keep root") }
+        registerTestDocuments(context)
+        val source = DocumentsContract.buildTreeDocumentUri(AUTHORITY, card.name)
+        val destination = DocumentsContract.buildTreeDocumentUri(AUTHORITY, phone.name)
+        val images = GalleryImages(context)
+        val ratings = GalleryRatings(context)
+        val listing = images.list(destination)
+        val pair = listing.single { it.rawAlternative != null }
+        ratings.toggleRating(destination, pair, 5).await()
+        val selected = listing.filter { it.primary.name in setOf("shot.jpg", "clip.mp4") }
+        assertEquals(2, selected.size)
+
+        val result = RejectedDeletes(context, ratings).delete(destination, selected)
+        assertEquals(RejectedDeleteSummary(3, 0), result)
+        assertTrue(root.isFile)
+        assertEquals(listOf("keep.jpg"), archive.list()!!.toList())
+        GalleryRatingStore(context).use { assertTrue(it.read(destination).isEmpty()) }
+
+        val importer = MediaImporter(context)
+        assertEquals(3, importer.sync(source, destination) {}.skipped)
+        assertEquals(3, importer.sync(source, destination, skipDeletedFiles = false) {}.copied)
+        val restored = ratings.applyTo(destination, images.list(destination))
+            .single { it.primary.name == "shot.jpg" }
+        assertFalse(restored.rejected)
+        assertEquals(null, restored.rating)
+    }
+
+    @Test
+    fun aPartialDeletionKeepsTheRemainingRawRatedAndAvailableForRetry() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val phone = files.newFolder("partial-delete")
+        val archive = phone.resolve("_rejected").apply { mkdir() }
+        val jpeg = archive.resolve("shot.jpg").apply { writeText("jpeg bytes") }
+        val raw = archive.resolve("shot.raf").apply { writeText("raw bytes") }
+        var rejectRawDelete = true
+        registerTestDocuments(context, rejectDelete = { rejectRawDelete && it == raw })
+        val destination = DocumentsContract.buildTreeDocumentUri(AUTHORITY, phone.name)
+        val images = GalleryImages(context)
+        val ratings = GalleryRatings(context)
+        val pair = images.list(destination).single()
+        ratings.toggleRating(destination, pair, 4).await()
+        val deleter = RejectedDeletes(context, ratings)
+
+        assertEquals(RejectedDeleteSummary(1, 1), deleter.delete(destination, listOf(pair)))
+        assertFalse(jpeg.exists())
+        assertTrue(raw.isFile)
+        val remaining = ratings.applyTo(destination, images.list(destination)).single()
+        assertTrue(remaining.archived)
+        assertTrue(remaining.rejected)
+        assertEquals(4, remaining.rating)
+
+        rejectRawDelete = false
+        assertEquals(RejectedDeleteSummary(1, 0), deleter.delete(destination, listOf(remaining)))
+        assertFalse(raw.exists())
+        GalleryRatingStore(context).use { assertTrue(it.read(destination).isEmpty()) }
+    }
+
+    @Test
+    fun deletionRechecksTheConfirmedPairAndLeavesFilesOutsideRejectedInPlace() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val phone = files.newFolder("changed-delete")
+        val archive = phone.resolve("_rejected").apply { mkdir() }
+        val jpeg = archive.resolve("shot.jpg").apply { writeText("jpeg bytes") }
+        val raw = archive.resolve("shot.raf").apply { writeText("raw bytes") }
+        val rootFile = phone.resolve("root.jpg").apply { writeText("root jpeg") }
+        registerTestDocuments(context)
+        val destination = DocumentsContract.buildTreeDocumentUri(AUTHORITY, phone.name)
+        val images = GalleryImages(context)
+        val listing = images.list(destination)
+        val pair = listing.single { it.archived }
+        val root = listing.single { !it.archived }
+        val staleRootSelection = root.copy(primary = root.primary.copy(inRejectedFolder = true))
+        raw.writeText("replacement raw content")
+        val deleter = RejectedDeletes(context, GalleryRatings(context))
+
+        assertEquals(RejectedDeleteSummary(0, 3), deleter.delete(destination, listOf(pair, staleRootSelection)))
+        assertEquals("jpeg bytes", jpeg.readText())
+        assertEquals("replacement raw content", raw.readText())
+        assertEquals("root jpeg", rootFile.readText())
+    }
+
+    private fun registerTestDocuments(
+        context: Context,
+        rejectDelete: (File) -> Boolean = { false },
+        rejectMove: (File, File) -> Boolean = { _, _ -> false }
+    ) {
+        val provider = TestDocuments(files.root, rejectDelete, rejectMove)
         provider.attachInfo(context, ProviderInfo().apply {
             authority = AUTHORITY
             packageName = context.packageName
@@ -184,7 +625,11 @@ class MediaImporterTest {
         ShadowContentResolver.registerProviderInternal(AUTHORITY, provider)
     }
 
-    private class TestDocuments(private val root: File) : DocumentsProvider() {
+    private class TestDocuments(
+        private val root: File,
+        private val rejectDelete: (File) -> Boolean,
+        private val rejectMove: (File, File) -> Boolean
+    ) : DocumentsProvider() {
         override fun onCreate(): Boolean = true
 
         override fun queryRoots(projection: Array<out String>?): Cursor =
@@ -210,8 +655,27 @@ class MediaImporterTest {
 
         override fun createDocument(parentDocumentId: String, mimeType: String, displayName: String): String {
             val file = root.resolve(parentDocumentId).resolve(displayName)
-            check(file.createNewFile())
+            check(if (mimeType == Document.MIME_TYPE_DIR) file.mkdir() else file.createNewFile())
             return id(file)
+        }
+
+        override fun moveDocument(
+            sourceDocumentId: String,
+            sourceParentDocumentId: String,
+            targetParentDocumentId: String
+        ): String {
+            val file = root.resolve(sourceDocumentId)
+            val target = root.resolve(targetParentDocumentId)
+            val moved = target.resolve(file.name)
+            if (rejectMove(file, target) || moved.exists() || !file.renameTo(moved)) {
+                throw FileNotFoundException("Move unavailable")
+            }
+            return id(moved)
+        }
+
+        override fun deleteDocument(documentId: String) {
+            val file = root.resolve(documentId)
+            if (rejectDelete(file) || !file.delete()) throw FileNotFoundException("Delete unavailable")
         }
 
         override fun renameDocument(documentId: String, displayName: String): String {
@@ -232,6 +696,10 @@ class MediaImporterTest {
                             Document.COLUMN_DISPLAY_NAME -> file.name
                             Document.COLUMN_MIME_TYPE -> if (file.isDirectory) Document.MIME_TYPE_DIR else "application/octet-stream"
                             Document.COLUMN_SIZE -> file.length()
+                            Document.COLUMN_LAST_MODIFIED -> file.lastModified()
+                            Document.COLUMN_FLAGS -> if (file.isDirectory) {
+                                Document.FLAG_DIR_SUPPORTS_CREATE
+                            } else Document.FLAG_SUPPORTS_MOVE or Document.FLAG_SUPPORTS_DELETE
                             else -> null
                         })
                     }

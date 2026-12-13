@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Space kept between the dropdown panel and the edges of the media area. -->
+    <dimen name="viewer_menu_inset">12dp</dimen>
+    <dimen name="viewer_menu_panel_padding">4dp</dimen>
+    <dimen name="viewer_menu_row_height">48dp</dimen>
+    <dimen name="viewer_menu_row_gutter">20dp</dimen>
+    <dimen name="viewer_menu_row_indent">12dp</dimen>
+    <dimen name="viewer_menu_icon">24dp</dimen>
+
+    <!-- Flat panel, same look as the cards on the sync page: the scrim does the separating. -->
+    <style name="Widget.PhotoRawSync.ViewerMenu" parent="">
+        <item name="cardBackgroundColor">@color/sync_panel</item>
+        <item name="cardCornerRadius">12dp</item>
+        <item name="cardElevation">0dp</item>
+        <item name="strokeWidth">0dp</item>
+    </style>
+</resources>

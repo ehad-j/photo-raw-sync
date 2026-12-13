@@ -1,0 +1,551 @@
+package com.eddboy.photorawsync
+
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.database.sqlite.SQLiteException
+import android.net.Uri
+import android.os.Bundle
+import android.view.View
+import android.widget.ImageButton
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.IntentCompat
+import androidx.core.net.toUri
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.core.view.isVisible
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.recyclerview.widget.RecyclerView
+import androidx.viewpager2.widget.ViewPager2
+import com.google.android.material.button.MaterialButton
+import com.google.android.material.button.MaterialButtonToggleGroup
+import com.google.android.material.snackbar.Snackbar
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
+import java.io.IOException
+
+class ImageViewerActivity : AppCompatActivity() {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private lateinit var pager: ViewPager2
+    private lateinit var hqButton: MaterialButton
+    private lateinit var viewerMenu: ViewerMenuView
+    private var highQualityPosition = RecyclerView.NO_POSITION
+    private var currentMedia: Uri? = null
+    private var currentVersion: MediaDocument? = null
+    private var currentItem: GalleryItem? = null
+    private var ratingEditorOpen = false
+    private var displayedCulling = emptyMap<Uri, CullingState>()
+    private var ratingStars = emptyList<ImageButton>()
+    private var rejectionNotice: Snackbar? = null
+    private var infoSheet: MediaInfoSheet? = null
+    private var controlsVisible = true
+    private var preferRaw = false
+    private var pageChanges: ViewPager2.OnPageChangeCallback? = null
+    private val viewerSession by lazy { ViewModelProvider(this)[ViewerSession::class.java] }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        setContentView(R.layout.activity_image_viewer)
+        ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.viewer_root)) { view, insets ->
+            val safe = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            view.setPadding(safe.left, safe.top, safe.right, safe.bottom)
+            insets
+        }
+
+        pager = findViewById(R.id.viewer_pager)
+        hqButton = findViewById(R.id.viewer_hq)
+        viewerMenu = findViewById(R.id.viewer_menu)
+        val dismissMenuOnBack = object : OnBackPressedCallback(false) {
+            override fun handleOnBackPressed() = viewerMenu.close()
+        }
+        onBackPressedDispatcher.addCallback(this, dismissMenuOnBack)
+        viewerMenu.onShowingChanged = {
+            dismissMenuOnBack.isEnabled = it
+            showRatingControls()
+        }
+        findViewById<View>(R.id.viewer_back).setOnClickListener {
+            onBackPressedDispatcher.onBackPressed()
+        }
+        findViewById<View>(R.id.viewer_more).setOnClickListener { toggleMenu() }
+        val mediaUri = savedInstanceState?.getString(CURRENT_MEDIA)?.toUri() ?: intent.data
+        currentMedia = mediaUri
+        val folder = IntentCompat.getParcelableExtra(intent, FOLDER, Uri::class.java)
+        if (folder == null || mediaUri == null) {
+            finish()
+            return
+        }
+
+        ratingEditorOpen = savedInstanceState?.getBoolean(RATING_EDITOR_OPEN)
+            ?: intent.getBooleanExtra(REJECTED_ONLY, false)
+        showControls(savedInstanceState?.getBoolean(CONTROLS_VISIBLE, true) ?: true)
+        preferRaw = savedInstanceState?.getBoolean(PREFER_RAW) ?: false
+        val images = GalleryImages(applicationContext)
+        val ratings = GalleryRatings.get(applicationContext)
+        bindRatingEditor(folder, ratings)
+        scope.launch {
+            viewerSession.awaitChanges()
+            val retained = viewerSession.items
+            val items = retained ?: try {
+                val selection = GallerySelection(
+                    GalleryFilter.fromName(intent.getStringExtra(FILTER)),
+                    RatingFilter.fromName(intent.getStringExtra(RATING_FILTER)),
+                    intent.getBooleanExtra(REJECTED_ONLY, false)
+                )
+                val media = images.list(folder)
+                val ratedMedia = try {
+                    ratings.applyTo(folder, media)
+                } catch (_: SQLiteException) {
+                    Toast.makeText(this@ImageViewerActivity, R.string.rating_load_failed, Toast.LENGTH_SHORT).show()
+                    media
+                }
+                selection.applyTo(ratedMedia, keepOpen = mediaUri).toMutableList().also { viewerSession.items = it }
+            } catch (_: IOException) {
+                showMessage(R.string.gallery_folder_unavailable)
+                return@launch
+            } catch (_: SecurityException) {
+                showMessage(R.string.gallery_folder_unavailable)
+                return@launch
+            }
+
+            val savedPosition = savedInstanceState?.getInt(CURRENT_POSITION, RecyclerView.NO_POSITION)
+            val index = savedPosition?.takeIf { retained != null && it in items.indices }
+                ?: items.indexOfFirst { it.contains(mediaUri) }
+            if (index < 0) {
+                showMessage(R.string.viewer_media_missing)
+                return@launch
+            }
+
+            findViewById<View>(R.id.viewer_loading).isVisible = false
+            hqButton.isEnabled = true
+            if (!items[index].primary.isVideo && savedInstanceState?.getBoolean(HIGH_QUALITY) == true) {
+                highQualityPosition = index
+                hqButton.isChecked = true
+            }
+            val adapter = ViewerAdapter(
+                items, images, scope,
+                prefersRaw = { preferRaw },
+                highQualityPosition = { highQualityPosition },
+                onHighQualityUnavailable = { position ->
+                    if (highQualityPosition == position) {
+                        setHighQualityPosition(RecyclerView.NO_POSITION)
+                        Toast.makeText(this@ImageViewerActivity, R.string.viewer_hq_unavailable, Toast.LENGTH_SHORT).show()
+                    }
+                }
+            ) { showControls(!controlsVisible) }
+            adapter.selectPage(
+                index,
+                VideoPlaybackState(
+                    savedInstanceState?.getLong(VIDEO_POSITION) ?: 0L,
+                    savedInstanceState?.getBoolean(VIDEO_PLAYING, true) ?: true
+                )
+            )
+            pager.adapter = adapter
+            pager.setCurrentItem(index, false)
+            adapter.setPlaybackEnabled(lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+            hqButton.setOnClickListener {
+                setHighQualityPosition(if (hqButton.isChecked) pager.currentItem else RecyclerView.NO_POSITION)
+            }
+            val format = findViewById<MaterialButtonToggleGroup>(R.id.viewer_format)
+            format.check(if (preferRaw) R.id.viewer_raw else R.id.viewer_jpeg)
+            format.addOnButtonCheckedListener { _, buttonId, checked ->
+                if (checked) {
+                    preferRaw = buttonId == R.id.viewer_raw
+                    // Reuse existing pages when the JPEG/RAW choice changes.
+                    adapter.notifyItemRangeChanged(0, adapter.itemCount, Unit)
+                    showItem(items, pager.currentItem)
+                }
+            }
+            showItem(items, index)
+            pageChanges = object : ViewPager2.OnPageChangeCallback() {
+                override fun onPageSelected(position: Int) {
+                    if (position != highQualityPosition) setHighQualityPosition(RecyclerView.NO_POSITION)
+                    adapter.selectPage(position)
+                    showItem(items, position)
+                }
+            }.also(pager::registerOnPageChangeCallback)
+            if (savedInstanceState?.getBoolean(INFO_OPEN) == true) currentVersion?.let(::showMediaInfo)
+            launch {
+                ratings.changes.collectLatest {
+                    val ratedItems = try {
+                        ratings.applyTo(folder, items.toList())
+                    } catch (_: SQLiteException) {
+                        return@collectLatest
+                    }
+                    displayedCulling = ratedItems.associate { it.primary.uri to it.cullingState }
+                    showRatingControls()
+                }
+            }
+        }
+    }
+
+    private fun showItem(items: List<GalleryItem>, position: Int) {
+        val item = items[position]
+        val version = item.variant(preferRaw)
+        if (currentVersion?.uri != version.uri) {
+            viewerMenu.close()
+            infoSheet?.dismiss()
+        }
+        currentMedia = version.uri
+        currentVersion = version
+        currentItem = item
+        showRatingControls()
+        hqButton.isVisible = !item.primary.isVideo
+        findViewById<View>(R.id.viewer_format).isVisible = item.rawAlternative != null
+    }
+
+    private fun bindRatingEditor(folder: Uri, ratings: GalleryRatings) {
+        findViewById<View>(R.id.viewer_rating_previous).setOnClickListener { moveRatingPage(-1) }
+        findViewById<View>(R.id.viewer_rating_next).setOnClickListener { moveRatingPage(1) }
+        val stars = findViewById<LinearLayout>(R.id.viewer_stars)
+        ratingStars = (1..5).map { rating ->
+            (layoutInflater.inflate(R.layout.item_rating_star, stars, false) as ImageButton).apply {
+                setOnClickListener {
+                    currentItem?.let { item -> saveRating(folder, ratings, item, rating) }
+                }
+                stars.addView(this)
+            }
+        }
+        findViewById<View>(R.id.viewer_reject).setOnClickListener {
+            currentItem?.let { item -> setRejected(folder, ratings, item, !cullingState(item).rejected) }
+        }
+        showRatingControls()
+    }
+
+    private fun moveRatingPage(offset: Int) {
+        val page = pager.currentItem + offset
+        if (page in 0 until (pager.adapter?.itemCount ?: 0)) {
+            pager.setCurrentItem(page, false)
+        }
+    }
+
+    private fun saveRating(folder: Uri, ratings: GalleryRatings, item: GalleryItem, stars: Int) {
+        val save = ratings.toggleRating(folder, item, stars)
+        scope.launch {
+            try {
+                save.await()
+            } catch (_: SQLiteException) {
+                showRatingControls()
+                Toast.makeText(this@ImageViewerActivity, R.string.rating_save_failed, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun setRejected(folder: Uri, ratings: GalleryRatings, item: GalleryItem, rejected: Boolean) {
+        val decision = cullingState(item)
+        val mover = RejectedMoves(applicationContext)
+        val save = viewerSession.change(item) {
+            val updated = when {
+                rejected -> mover.reject(folder, item.copy(rating = decision.stars, rejected = decision.rejected))
+                item.hasArchivedFiles -> mover.restore(folder, item.copy(rating = decision.stars))
+                else -> {
+                    val state = ratings.setRejected(folder, item, false).await()
+                    item.copy(rating = state.stars, rejected = state.rejected)
+                }
+            }
+            try {
+                ratings.applyTo(folder, listOf(updated)).single()
+            } catch (_: SQLiteException) {
+                updated
+            }
+        } ?: return
+        viewerMenu.close()
+        showRatingControls()
+
+        scope.launch {
+            try {
+                val updated = save.await()
+                val items = viewerSession.items.orEmpty()
+                val position = items.indexOf(updated)
+                displayedCulling = displayedCulling - item.primary.uri + (updated.primary.uri to updated.cullingState)
+                val wasCurrent = pager.currentItem == position
+                if (position >= 0) {
+                    pager.adapter?.notifyItemChanged(position, Unit)
+                    if (wasCurrent) showItem(items, position)
+                }
+                rejectionNotice?.dismiss()
+                if (rejected) {
+                    if (wasCurrent) advancePastRejected()
+                    rejectionNotice = Snackbar.make(pager, R.string.cull_marked_rejected, Snackbar.LENGTH_LONG)
+                        .setAction(R.string.cull_undo) { setRejected(folder, ratings, updated, false) }
+                        .apply {
+                            val editor = findViewById<View>(R.id.viewer_rating_editor)
+                            if (editor.isVisible) setAnchorView(editor)
+                            show()
+                        }
+                } else if (intent.getBooleanExtra(REJECTED_ONLY, false)) {
+                    finish()
+                }
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                val failure = (e as? RejectedMoveException)?.explanation
+                    ?: if (rejected) R.string.cull_move_failed else R.string.cull_restore_failed
+                Toast.makeText(this@ImageViewerActivity, failure, Toast.LENGTH_LONG).show()
+                if (e.suppressed.isNotEmpty()) finish()
+            } finally {
+                showRatingControls()
+            }
+        }
+    }
+
+    private fun advancePastRejected() {
+        val items = viewerSession.items.orEmpty()
+        val next = (pager.currentItem + 1 until items.size).firstOrNull { !cullingState(items[it]).rejected }
+        if (next != null) pager.setCurrentItem(next, false)
+    }
+
+    private fun cullingState(item: GalleryItem): CullingState =
+        displayedCulling.getOrDefault(item.primary.uri, item.cullingState)
+
+    private fun showRatingControls() {
+        val item = currentItem
+        val state = item?.let(::cullingState) ?: CullingState()
+        val stars = state.stars
+        val changing = item?.let(viewerSession::isChanging) == true
+        val edit = item != null && controlsVisible && !viewerMenu.isShowing()
+        findViewById<View>(R.id.viewer_rating_editor).isVisible = edit && ratingEditorOpen
+        ratingStars.forEachIndexed { index, button ->
+            val rating = index + 1
+            button.setImageResource(
+                if (rating <= (stars ?: 0)) R.drawable.ic_rating_star_filled else R.drawable.ic_rating_star
+            )
+            button.isEnabled = !changing
+            button.isSelected = rating == stars
+            val label = ratingDescription(this, rating)
+            button.contentDescription = if (button.isSelected) getString(R.string.rating_clear_selected, label) else label
+        }
+        findViewById<MaterialButton>(R.id.viewer_reject).apply {
+            setText(when {
+                changing && state.rejected -> R.string.cull_restoring
+                changing -> R.string.cull_rejecting
+                item?.hasArchivedFiles == true -> R.string.cull_restore_to_gallery
+                state.rejected -> R.string.cull_restore
+                else -> R.string.cull_reject
+            })
+            isEnabled = item != null && !changing
+        }
+        findViewById<View>(R.id.viewer_rating_previous).isEnabled = pager.currentItem > 0
+        val lastPage = (pager.adapter?.itemCount ?: 0) - 1
+        findViewById<View>(R.id.viewer_rating_next).isEnabled = pager.currentItem < lastPage
+        findViewById<TextView>(R.id.viewer_rating_badge).apply {
+            isVisible = !controlsVisible && stars != null
+            if (stars != null) {
+                text = getString(R.string.rating_badge, stars)
+                contentDescription = ratingDescription(context, stars)
+            }
+        }
+    }
+
+    private fun setHighQualityPosition(position: Int) {
+        val previous = highQualityPosition
+        if (previous == position) return
+        highQualityPosition = position
+        hqButton.isChecked = position != RecyclerView.NO_POSITION
+        val adapter = pager.adapter ?: return
+        // Page selection can happen during RecyclerView layout.
+        pager.post {
+            if (pager.adapter !== adapter) return@post
+            if (previous != RecyclerView.NO_POSITION) adapter.notifyItemChanged(previous, Unit)
+            if (position != RecyclerView.NO_POSITION) adapter.notifyItemChanged(position, Unit)
+        }
+    }
+
+    /** The three-dot button: opens the action menu over the open file, or dismisses it. */
+    private fun toggleMenu() {
+        if (viewerMenu.isShowing()) {
+            viewerMenu.close()
+        } else {
+            openMenu()
+        }
+    }
+
+    private fun openMenu() {
+        if (currentItem?.let(viewerSession::isChanging) == true) return
+        val media = currentVersion ?: return
+        val rating = ViewerMenuView.Option(
+            if (ratingEditorOpen) R.string.rating_hide_editor else R.string.rating_show_editor,
+            if (ratingEditorOpen) R.drawable.ic_rating_star_filled else R.drawable.ic_rating_star
+        ) {
+            ratingEditorOpen = !ratingEditorOpen
+            showRatingControls()
+        }
+        val handoffs = ViewerAction.enabledFor(media).map { action ->
+            ViewerMenuView.Option(action.label, action.icon) { runAction(action, media) }
+        }
+        val info = ViewerMenuView.Option(R.string.viewer_view_info, R.drawable.ic_view_info) {
+            showMediaInfo(media)
+        }
+        viewerMenu.open(listOf(rating, info) + handoffs)
+    }
+
+    private fun showMediaInfo(media: MediaDocument) {
+        if (currentVersion?.uri != media.uri || infoSheet != null) return
+        val sheet = MediaInfoSheet(this, media)
+        val adapter = pager.adapter as? ViewerAdapter
+        sheet.setLoadedSize(adapter?.loadedSize?.value)
+        val updates = scope.launch(start = CoroutineStart.LAZY) {
+            launch { sheet.setMetadata(MediaInfoReader(applicationContext).read(media)) }
+            adapter?.loadedSize?.collectLatest(sheet::setLoadedSize)
+        }
+        sheet.setOnDismissListener {
+            updates.cancel()
+            if (infoSheet === sheet) infoSheet = null
+        }
+        infoSheet = sheet
+        sheet.show()
+        updates.start()
+    }
+
+    private fun runAction(action: ViewerAction, media: MediaDocument) {
+        if (currentVersion?.uri != media.uri) return
+        try {
+            startActivity(action.intent(media))
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(this@ImageViewerActivity, action.unavailable, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun showControls(visible: Boolean) {
+        controlsVisible = visible
+        findViewById<View>(R.id.viewer_controls).isVisible = visible
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        val systemBars = WindowInsetsCompat.Type.systemBars()
+        if (visible) {
+            controller.show(systemBars)
+        } else {
+            // A menu hanging over the media belongs to the controls, so it goes with them.
+            viewerMenu.close()
+            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(systemBars)
+        }
+        showRatingControls()
+    }
+
+    private fun showMessage(message: Int) {
+        showControls(true)
+        findViewById<View>(R.id.viewer_loading).isVisible = false
+        findViewById<TextView>(R.id.viewer_message).apply {
+            setText(message)
+            isVisible = true
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        (pager.adapter as? ViewerAdapter)?.setPlaybackEnabled(true)
+    }
+
+    override fun onStop() {
+        (pager.adapter as? ViewerAdapter)?.setPlaybackEnabled(false)
+        super.onStop()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(CURRENT_MEDIA, currentMedia?.toString())
+        outState.putInt(CURRENT_POSITION, pager.currentItem)
+        outState.putBoolean(CONTROLS_VISIBLE, controlsVisible)
+        outState.putBoolean(PREFER_RAW, preferRaw)
+        outState.putBoolean(RATING_EDITOR_OPEN, ratingEditorOpen)
+        outState.putBoolean(INFO_OPEN, infoSheet?.isShowing == true)
+        outState.putBoolean(HIGH_QUALITY, highQualityPosition != RecyclerView.NO_POSITION)
+        (pager.adapter as? ViewerAdapter)?.currentVideoState()?.let { video ->
+            outState.putLong(VIDEO_POSITION, video.positionMs)
+            outState.putBoolean(VIDEO_PLAYING, video.playWhenReady)
+        }
+    }
+
+    override fun onDestroy() {
+        infoSheet?.dismiss()
+        pageChanges?.let(pager::unregisterOnPageChangeCallback)
+        pager.adapter = null
+        rejectionNotice?.dismiss()
+        scope.cancel()
+        super.onDestroy()
+    }
+
+    companion object {
+        private const val FOLDER = "destination_folder"
+        private const val FILTER = "gallery_filter"
+        private const val RATING_FILTER = "rating_filter"
+        private const val REJECTED_ONLY = "rejected_only"
+        private const val RATING_EDITOR_OPEN = "rating_editor_open"
+        private const val INFO_OPEN = "media_info_open"
+        private const val CURRENT_MEDIA = "current_photo"
+        private const val CURRENT_POSITION = "current_position"
+        private const val CONTROLS_VISIBLE = "controls_visible"
+        private const val PREFER_RAW = "prefer_raw"
+        private const val HIGH_QUALITY = "high_quality"
+        private const val VIDEO_POSITION = "video_position"
+        private const val VIDEO_PLAYING = "video_play_when_ready"
+
+        internal fun intent(context: Context, folder: Uri, media: Uri, selection: GallerySelection): Intent =
+            Intent(context, ImageViewerActivity::class.java)
+                .putExtra(FOLDER, folder)
+                .putExtra(FILTER, selection.media.name)
+                .putExtra(RATING_FILTER, selection.rating.name)
+                .putExtra(REJECTED_ONLY, selection.rejectedOnly)
+                .setData(media)
+    }
+}
+
+internal class ViewerSession : ViewModel() {
+    var items: MutableList<GalleryItem>? = null
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val changes = mutableMapOf<Uri, Deferred<GalleryItem>>()
+
+    fun isChanging(item: GalleryItem): Boolean = item.primary.uri in changes
+
+    fun change(item: GalleryItem, update: suspend () -> GalleryItem): Deferred<GalleryItem>? {
+        val pages = items ?: return null
+        val uri = item.primary.uri
+        val index = pages.indexOfFirst { it.primary.uri == uri }
+        if (index < 0 || uri in changes) return null
+        val change = scope.async(start = CoroutineStart.LAZY) {
+            try {
+                update().also { pages[index] = it }
+            } finally {
+                changes.keys.remove(uri)
+            }
+        }
+        changes[uri] = change
+        change.start()
+        return change
+    }
+
+    override fun onCleared() {
+        scope.cancel()
+        super.onCleared()
+    }
+
+    suspend fun awaitChanges() {
+        for (change in changes.values.toList()) {
+            try {
+                change.await()
+            } catch (_: Exception) {
+                // The displayed page is updated only after a successful operation.
+                currentCoroutineContext().ensureActive()
+            }
+        }
+    }
+}

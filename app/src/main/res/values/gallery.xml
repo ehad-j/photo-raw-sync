@@ -1,0 +1,40 @@
+<resources>
+    <dimen name="gallery_column_width">96dp</dimen>
+
+    <style name="ShapeAppearanceOverlay.PhotoRawSync.Thumbnail" parent="">
+        <item name="cornerSize">8dp</item>
+    </style>
+
+    <string name="gallery_tab">Gallery</string>
+    <string name="gallery_filter_all">All</string>
+    <string name="gallery_filter_photos">Photos</string>
+    <string name="gallery_filter_videos">Videos</string>
+    <string name="gallery_empty_photos">No photos in this folder yet.</string>
+    <string name="gallery_empty_videos">No videos in this folder yet.</string>
+    <string name="gallery_format_pair">JPEG + RAW</string>
+    <string name="gallery_format_image">Image</string>
+    <string name="gallery_thumbnail_description">%1$s, %2$s</string>
+    <string name="gallery_video_description">Play %1$s, %2$s</string>
+    <string name="gallery_loading">Loading previews</string>
+    <string name="gallery_choose_folder">Choose a phone folder to see your photos and videos.</string>
+    <string name="gallery_empty">No photos or videos in this folder yet.</string>
+    <string name="gallery_folder_unavailable">Couldn’t read this folder. Choose it again to grant access.</string>
+    <string name="viewer_back">Back to gallery</string>
+    <string name="viewer_video_unavailable">This video couldn’t be played.</string>
+    <string name="viewer_video_unsupported">This video format or resolution exceeds the device’s playback capabilities.</string>
+    <string name="viewer_jpeg">JPEG</string>
+    <string name="viewer_raw">RAW</string>
+    <string name="viewer_hq">HQ</string>
+    <string name="viewer_hq_description">High quality</string>
+    <string name="viewer_hq_unavailable">High-quality preview is unavailable for this photo.</string>
+    <string name="viewer_media_missing">This file is no longer in the phone folder.</string>
+    <string name="viewer_preview_unavailable">Preview unavailable for this photo.</string>
+    <string name="viewer_zoom_in">Zoom in</string>
+    <string name="viewer_zoom_out">Zoom out</string>
+    <string name="viewer_more_options">More options</string>
+    <string name="viewer_menu_description">What you can do with this photo or video</string>
+    <string name="viewer_menu_share">Share</string>
+    <string name="viewer_menu_open_with">Open with</string>
+    <string name="viewer_menu_share_unavailable">Nothing on this device can share this file.</string>
+    <string name="viewer_menu_open_unavailable">Nothing on this device can open this file.</string>
+</resources>
