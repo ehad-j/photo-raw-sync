@@ -10,19 +10,18 @@
         android:id="@+id/viewer_controls"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:background="@color/viewer_chrome"
         android:gravity="center_vertical"
+        android:minHeight="60dp"
         android:orientation="horizontal"
-        android:paddingHorizontal="8dp">
+        android:paddingHorizontal="10dp"
+        android:paddingVertical="4dp">
 
         <androidx.appcompat.widget.AppCompatImageButton
             android:id="@+id/viewer_back"
-            android:layout_width="48dp"
-            android:layout_height="48dp"
-            android:background="?attr/selectableItemBackgroundBorderless"
+            style="@style/Widget.PhotoRawSync.IconButton"
             android:contentDescription="@string/viewer_back"
-            android:scaleType="center"
-            app:srcCompat="@drawable/ic_back"
-            app:tint="?attr/colorOnSurface" />
+            app:srcCompat="@drawable/ic_back" />
 
         <com.google.android.material.button.MaterialButtonToggleGroup
             android:id="@+id/viewer_format"
@@ -41,7 +40,10 @@
                 android:minWidth="56dp"
                 android:paddingHorizontal="12dp"
                 android:saveEnabled="false"
-                android:text="@string/viewer_jpeg" />
+                android:textColor="@color/gallery_filter_text"
+                app:backgroundTint="@color/gallery_filter_background"
+                android:text="@string/viewer_jpeg"
+                app:strokeColor="@color/gallery_filter_stroke" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/viewer_raw"
@@ -51,7 +53,10 @@
                 android:minWidth="56dp"
                 android:paddingHorizontal="12dp"
                 android:saveEnabled="false"
-                android:text="@string/viewer_raw" />
+                android:textColor="@color/gallery_filter_text"
+                app:backgroundTint="@color/gallery_filter_background"
+                android:text="@string/viewer_raw"
+                app:strokeColor="@color/gallery_filter_stroke" />
         </com.google.android.material.button.MaterialButtonToggleGroup>
 
         <Space
@@ -72,18 +77,15 @@
             android:saveEnabled="false"
             android:text="@string/viewer_hq"
             android:textColor="@color/viewer_hq_text"
-            app:backgroundTint="@color/viewer_hq_background" />
+            app:backgroundTint="@color/viewer_hq_background"
+            app:strokeWidth="0dp" />
 
         <androidx.appcompat.widget.AppCompatImageButton
             android:id="@+id/viewer_more"
-            android:layout_width="48dp"
-            android:layout_height="48dp"
+            style="@style/Widget.PhotoRawSync.IconButton"
             android:layout_marginStart="4dp"
-            android:background="?attr/selectableItemBackgroundBorderless"
             android:contentDescription="@string/viewer_more_options"
-            android:scaleType="center"
-            app:srcCompat="@drawable/ic_more_vertical"
-            app:tint="?attr/colorOnSurface" />
+            app:srcCompat="@drawable/ic_more_vertical" />
     </LinearLayout>
 
     <FrameLayout
@@ -168,9 +170,11 @@
         android:id="@+id/viewer_rating_editor"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:background="@color/viewer_chrome"
         android:gravity="center_horizontal"
         android:orientation="vertical"
-        android:paddingTop="4dp"
+        android:paddingTop="6dp"
+        android:paddingBottom="8dp"
         android:visibility="gone">
 
         <LinearLayout
@@ -187,7 +191,7 @@
                 android:contentDescription="@string/rating_previous_item"
                 android:scaleType="center"
                 app:srcCompat="@drawable/ic_back"
-                app:tint="?android:attr/textColorSecondary" />
+                app:tint="@color/viewer_icon" />
 
             <LinearLayout
                 android:id="@+id/viewer_stars"
@@ -203,12 +207,12 @@
                 android:contentDescription="@string/rating_next_item"
                 android:scaleType="center"
                 app:srcCompat="@drawable/ic_forward"
-                app:tint="?android:attr/textColorSecondary" />
+                app:tint="@color/viewer_icon" />
         </LinearLayout>
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/viewer_reject"
-            style="@style/Widget.Material3.Button.TextButton"
+            style="@style/Widget.PhotoRawSync.Button.Tonal"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="@string/cull_reject" />

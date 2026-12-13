@@ -35,6 +35,7 @@ internal class MediaInfoSheet(context: Context, private val media: MediaDocument
     private val loadedSize: TextView
 
     init {
+        behavior.maxWidth = context.resources.getDimensionPixelSize(R.dimen.media_info_max_width)
         setTitle(R.string.media_info_title)
         ViewCompat.setAccessibilityPaneTitle(sheet, context.getText(R.string.media_info_title))
         sheet.requireViewById<TextView>(R.id.media_info_name).text = media.name

@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Widget.PhotoRawSync.NavigationIndicator" parent="Widget.Material3.BottomNavigationView.ActiveIndicator">
+        <item name="android:color">?attr/colorPrimary</item>
+    </style>
+
+    <style name="Widget.PhotoRawSync.Button.Tonal" parent="Widget.Material3.Button.TonalButton">
+        <item name="android:minHeight">48dp</item>
+        <item name="android:paddingHorizontal">16dp</item>
+        <item name="cornerRadius">16dp</item>
+    </style>
+
+    <style name="Widget.PhotoRawSync.Button.Destructive" parent="Widget.PhotoRawSync.Button.Tonal">
+        <item name="android:textColor">@color/sync_destructive_foreground</item>
+        <item name="backgroundTint">@color/sync_destructive_background</item>
+        <item name="iconTint">@color/sync_destructive_foreground</item>
+        <item name="iconGravity">textStart</item>
+    </style>
+
+    <style name="Widget.PhotoRawSync.IconButton" parent="">
+        <item name="android:layout_width">48dp</item>
+        <item name="android:layout_height">48dp</item>
+        <item name="android:background">@drawable/control_background</item>
+        <item name="android:scaleType">center</item>
+        <item name="tint">?attr/colorOnSurface</item>
+    </style>
+
+    <style name="TextAppearance.PhotoRawSync.Display" parent="TextAppearance.Material3.HeadlineMedium">
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:textFontWeight">650</item>
+        <item name="android:letterSpacing">-0.035</item>
+    </style>
+
+    <style name="TextAppearance.PhotoRawSync.Heading" parent="TextAppearance.Material3.TitleMedium">
+        <item name="android:textFontWeight">650</item>
+    </style>
+</resources>

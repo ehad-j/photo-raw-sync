@@ -1,6 +1,6 @@
 <resources>
     <string name="app_name">PhotoRawSync</string>
-    <string name="import_description">Import photos and videos from your camera’s SD card.</string>
+    <string name="import_title">Import media</string>
     <string name="settings">Settings</string>
     <string name="settings_skip_deleted">Skip deleted files</string>
     <string name="settings_skip_deleted_summary">Turn this off to restore missing photos and videos from the card on the next sync.</string>
@@ -16,7 +16,7 @@
     <string name="select_card_device">Select device</string>
     <string name="use_folder_source">Choose a folder instead</string>
     <string name="use_device_source">Use a detected device</string>
-    <string name="card_device_connect_hint">Connect an SD card reader to detect the card.</string>
+    <string name="card_device_connect_hint">Connect an SD card reader.</string>
     <string name="card_device_select_hint">Choose a card to sync its DCIM folder.</string>
     <string name="card_device_access_hint">Approve the DCIM folder in Android’s file picker.</string>
     <string name="card_device_allow">Allow card access</string>
