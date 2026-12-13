@@ -43,12 +43,14 @@
             android:visibility="gone" />
 
         <com.google.android.material.button.MaterialButton
-            android:id="@+id/gallery_select_rejected"
+            android:id="@+id/gallery_delete_all_rejected"
             style="@style/Widget.Material3.Button.OutlinedButton"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginHorizontal="16dp"
-            android:text="@string/cull_select_to_delete"
+            android:text="@string/cull_delete_all"
+            android:textColor="?attr/colorError"
+            app:strokeColor="?attr/colorError"
             android:visibility="gone" />
 
         <LinearLayout

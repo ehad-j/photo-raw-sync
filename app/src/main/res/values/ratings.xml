@@ -33,7 +33,9 @@
     <string name="cull_folder_conflict">The name _rejected is already in use by another item.</string>
     <string name="cull_restore_to_gallery">Restore to Gallery</string>
     <string name="cull_restore_failed">Couldn’t move the item back. Check the folder and try again.</string>
-    <string name="cull_select_to_delete">Select to delete</string>
+    <string name="cull_delete_all">Delete all</string>
+    <string name="cull_delete_all_shown">Delete all shown</string>
+    <string name="cull_delete_all_confirm_title">Delete all shown rejects?</string>
     <string name="cull_select_all">Select all</string>
     <string name="cull_deselect_all">Deselect all</string>
     <string name="cull_delete">Delete</string>
