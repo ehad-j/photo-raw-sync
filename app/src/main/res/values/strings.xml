@@ -38,6 +38,7 @@
     <string name="opening_folder">Opening folder…</string>
     <string name="checking_folders">Checking folders…</string>
     <string name="checking_file">Checking %1$s</string>
+    <string name="copying_file">Copying %1$s</string>
     <string name="no_media">No photos or videos found.</string>
     <string name="up_to_date">No new files to import.</string>
     <string name="sync_complete">Sync complete.</string>

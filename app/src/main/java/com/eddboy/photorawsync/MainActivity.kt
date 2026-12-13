@@ -23,6 +23,7 @@ import androidx.core.view.isVisible
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import com.google.android.material.navigation.NavigationBarView
+import com.google.android.material.progressindicator.LinearProgressIndicator
 import com.google.android.material.textfield.MaterialAutoCompleteTextView
 import com.google.android.material.textfield.TextInputLayout
 import kotlinx.coroutines.CoroutineScope
@@ -44,7 +45,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var sync: Button
     private lateinit var status: TextView
     private lateinit var summary: TextView
-    private lateinit var indicator: View
+    private lateinit var indicator: LinearProgressIndicator
     private var screenUpdates: Job? = null
     private var deviceChoices: List<Pair<String, String>> = emptyList()
     private var pendingCardId: String? = null
@@ -227,13 +228,21 @@ class MainActivity : AppCompatActivity() {
         choosePhone.isEnabled = !state.busy
         sync.isEnabled = state.sourceFolder != null && state.phone != null && !state.busy
         sync.text = getString(if (state.syncing) R.string.syncing else R.string.sync)
-        indicator.isVisible = state.syncing || state.choosingFolder
-
         val progress = state.progress
+        if (indicator.isIndeterminate != state.choosingFolder) {
+            indicator.isVisible = false
+            indicator.isIndeterminate = state.choosingFolder
+        }
+        if (!state.choosingFolder) indicator.setProgressCompat(progress.percent, false)
+        indicator.isVisible = state.syncing || state.choosingFolder || state.completed
+
         status.text = when {
             state.error != null -> state.error
             state.choosingFolder -> getString(R.string.opening_folder)
-            state.syncing && progress.currentFile != null -> getString(R.string.checking_file, progress.currentFile)
+            state.syncing && progress.currentFile != null -> getString(
+                if (progress.copying) R.string.copying_file else R.string.checking_file,
+                progress.currentFile
+            )
             state.syncing -> getString(R.string.checking_folders)
             state.completed && progress.total == 0 && progress.copied == 0 -> getString(R.string.no_media)
             state.completed && progress.copied == 0 -> getString(R.string.up_to_date)
