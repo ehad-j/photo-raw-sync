@@ -1,5 +1,6 @@
 package com.eddboy.photorawsync
 
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -7,6 +8,7 @@ import android.os.Bundle
 import android.view.View
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.IntentCompat
 import androidx.core.net.toUri
@@ -31,8 +33,10 @@ class ImageViewerActivity : AppCompatActivity() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var pager: ViewPager2
     private lateinit var hqButton: MaterialButton
+    private lateinit var viewerMenu: ViewerMenuView
     private var highQualityPosition = RecyclerView.NO_POSITION
     private var currentMedia: Uri? = null
+    private var currentVersion: MediaDocument? = null
     private var controlsVisible = true
     private var preferRaw = false
     private var pageChanges: ViewPager2.OnPageChangeCallback? = null
@@ -51,7 +55,16 @@ class ImageViewerActivity : AppCompatActivity() {
 
         pager = findViewById(R.id.viewer_pager)
         hqButton = findViewById(R.id.viewer_hq)
-        findViewById<View>(R.id.viewer_back).setOnClickListener { finish() }
+        viewerMenu = findViewById(R.id.viewer_menu)
+        val dismissMenuOnBack = object : OnBackPressedCallback(false) {
+            override fun handleOnBackPressed() = viewerMenu.close()
+        }
+        onBackPressedDispatcher.addCallback(this, dismissMenuOnBack)
+        viewerMenu.onShowingChanged = { dismissMenuOnBack.isEnabled = it }
+        findViewById<View>(R.id.viewer_back).setOnClickListener {
+            onBackPressedDispatcher.onBackPressed()
+        }
+        findViewById<View>(R.id.viewer_more).setOnClickListener { toggleMenu() }
         val mediaUri = savedInstanceState?.getString(CURRENT_MEDIA)?.toUri() ?: intent.data
         currentMedia = mediaUri
         val folder = IntentCompat.getParcelableExtra(intent, FOLDER, Uri::class.java)
@@ -135,7 +148,9 @@ class ImageViewerActivity : AppCompatActivity() {
     private fun showItem(items: List<GalleryItem>, position: Int) {
         val item = items[position]
         val version = item.variant(preferRaw)
+        if (currentVersion?.uri != version.uri) viewerMenu.close()
         currentMedia = version.uri
+        currentVersion = version
         hqButton.isVisible = !item.primary.isVideo
         findViewById<View>(R.id.viewer_format).isVisible = item.rawAlternative != null
         findViewById<TextView>(R.id.viewer_name).text = version.name
@@ -157,6 +172,30 @@ class ImageViewerActivity : AppCompatActivity() {
         }
     }
 
+    /** The three-dot button: opens the action menu over the open file, or dismisses it. */
+    private fun toggleMenu() {
+        if (viewerMenu.isShowing()) {
+            viewerMenu.close()
+        } else {
+            openMenu()
+        }
+    }
+
+    private fun openMenu() {
+        val media = currentVersion ?: return
+        viewerMenu.open(ViewerAction.enabledFor(media)) { action -> runAction(action, media) }
+    }
+
+    private fun runAction(action: ViewerAction, media: MediaDocument) {
+        viewerMenu.close()
+        if (currentVersion?.uri != media.uri) return
+        try {
+            startActivity(action.intent(media))
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(this@ImageViewerActivity, action.unavailable, Toast.LENGTH_SHORT).show()
+        }
+    }
+
     private fun showControls(visible: Boolean) {
         controlsVisible = visible
         findViewById<View>(R.id.viewer_controls).isVisible = visible
@@ -165,6 +204,8 @@ class ImageViewerActivity : AppCompatActivity() {
         if (visible) {
             controller.show(systemBars)
         } else {
+            // A menu hanging over the media belongs to the controls, so it goes with them.
+            viewerMenu.close()
             controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             controller.hide(systemBars)
         }

@@ -92,6 +92,17 @@
             android:text="@string/viewer_hq"
             android:textColor="@color/viewer_hq_text"
             app:backgroundTint="@color/viewer_hq_background" />
+
+        <androidx.appcompat.widget.AppCompatImageButton
+            android:id="@+id/viewer_more"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_marginStart="4dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/viewer_more_options"
+            android:scaleType="center"
+            app:srcCompat="@drawable/ic_more_vertical"
+            app:tint="?attr/colorOnSurface" />
     </LinearLayout>
 
     <FrameLayout
@@ -124,5 +135,36 @@
             android:textAppearance="?attr/textAppearanceBodyLarge"
             android:textColor="?attr/colorOnSurfaceVariant"
             android:visibility="gone" />
+
+        <!-- The dropdown the three-dot button opens, hung under it at the trailing corner of the
+             media area. The scrim keeps the panel legible over a bright photo, and the panel
+             never outgrows the area: long labels ellipsize and extra options scroll. -->
+        <com.eddboy.photorawsync.ViewerMenuView
+            android:id="@+id/viewer_menu"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="@color/viewer_menu_scrim"
+            android:contentDescription="@string/viewer_menu_description"
+            android:padding="@dimen/viewer_menu_inset"
+            android:saveEnabled="false"
+            android:visibility="gone">
+
+            <!-- Clickable so a tap inside the panel, between rows, keeps the menu open. -->
+            <com.google.android.material.card.MaterialCardView
+                android:clickable="true"
+                style="@style/Widget.PhotoRawSync.ViewerMenu"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="top|end"
+                android:padding="@dimen/viewer_menu_panel_padding">
+
+                <androidx.recyclerview.widget.RecyclerView
+                    android:id="@+id/viewer_menu_list"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager"
+                    android:saveEnabled="false" />
+            </com.google.android.material.card.MaterialCardView>
+        </com.eddboy.photorawsync.ViewerMenuView>
     </FrameLayout>
 </LinearLayout>

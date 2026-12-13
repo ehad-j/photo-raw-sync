@@ -32,4 +32,10 @@
     <string name="viewer_preview_unavailable">Preview unavailable for this photo.</string>
     <string name="viewer_zoom_in">Zoom in</string>
     <string name="viewer_zoom_out">Zoom out</string>
+    <string name="viewer_more_options">More options</string>
+    <string name="viewer_menu_description">What you can do with this photo or video</string>
+    <string name="viewer_menu_share">Share</string>
+    <string name="viewer_menu_open_with">Open with</string>
+    <string name="viewer_menu_share_unavailable">Nothing on this device can share this file.</string>
+    <string name="viewer_menu_open_unavailable">Nothing on this device can open this file.</string>
 </resources>
