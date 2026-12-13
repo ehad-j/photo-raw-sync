@@ -27,7 +27,6 @@
     <string name="viewer_hq">HQ</string>
     <string name="viewer_hq_description">High quality</string>
     <string name="viewer_hq_unavailable">High-quality preview is unavailable for this photo.</string>
-    <string name="viewer_position">%1$d / %2$d</string>
     <string name="viewer_media_missing">This file is no longer in the phone folder.</string>
     <string name="viewer_preview_unavailable">Preview unavailable for this photo.</string>
     <string name="viewer_zoom_in">Zoom in</string>

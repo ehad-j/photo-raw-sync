@@ -191,16 +191,23 @@ class ImageViewerActivity : AppCompatActivity() {
         showRatingControls()
         hqButton.isVisible = !item.primary.isVideo
         findViewById<View>(R.id.viewer_format).isVisible = item.rawAlternative != null
-        findViewById<TextView>(R.id.viewer_position).text =
-            getString(R.string.viewer_position, position + 1, items.size)
     }
 
     private fun bindRatingEditor(folder: Uri, ratings: GalleryRatings) {
+        findViewById<View>(R.id.viewer_rating_previous).setOnClickListener { moveRatingPage(-1) }
+        findViewById<View>(R.id.viewer_rating_next).setOnClickListener { moveRatingPage(1) }
         findViewById<RatingBar>(R.id.viewer_stars).setOnRatingBarChangeListener { _, rating, fromUser ->
             if (fromUser && rating >= 1) saveRating(folder, ratings, rating.toInt())
         }
         findViewById<View>(R.id.viewer_clear_rating).setOnClickListener {
             saveRating(folder, ratings, null)
+        }
+    }
+
+    private fun moveRatingPage(offset: Int) {
+        val page = pager.currentItem + offset
+        if (page in 0 until (pager.adapter?.itemCount ?: 0)) {
+            pager.setCurrentItem(page, false)
         }
     }
 
@@ -224,6 +231,9 @@ class ImageViewerActivity : AppCompatActivity() {
         findViewById<View>(R.id.viewer_rating_editor).isVisible = edit && ratingEditorOpen
         findViewById<RatingBar>(R.id.viewer_stars).rating = (stars ?: 0).toFloat()
         findViewById<View>(R.id.viewer_clear_rating).isEnabled = stars != null
+        findViewById<View>(R.id.viewer_rating_previous).isEnabled = pager.currentItem > 0
+        val lastPage = (pager.adapter?.itemCount ?: 0) - 1
+        findViewById<View>(R.id.viewer_rating_next).isEnabled = pager.currentItem < lastPage
         findViewById<TextView>(R.id.viewer_rating_badge).apply {
             isVisible = !controlsVisible && stars != null
             if (stars != null) {

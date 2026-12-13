@@ -9,6 +9,8 @@
     <string name="rating_show_editor">Show rating</string>
     <string name="rating_hide_editor">Hide rating</string>
     <string name="rating_editor_description">Rating out of five stars</string>
+    <string name="rating_previous_item">Previous item</string>
+    <string name="rating_next_item">Next item</string>
     <string name="rating_clear">Clear rating</string>
     <string name="rating_save_failed">Couldn’t save the rating. Try again.</string>
     <string name="rating_load_failed">Couldn’t load ratings.</string>
