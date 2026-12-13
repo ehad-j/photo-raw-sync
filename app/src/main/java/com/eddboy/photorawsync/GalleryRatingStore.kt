@@ -153,6 +153,26 @@ internal class GalleryRatingStore(context: Context) :
             changed
         }
 
+    fun forgetDeleted(folder: Uri, file: MediaDocument) = writableDatabase.transaction {
+        execSQL(
+            """
+            DELETE FROM rated_documents
+            WHERE uri = ? AND size IS ? AND modified = ?
+                AND rating_id IN (SELECT id FROM ratings WHERE folder = ?)
+            """.trimIndent(),
+            arrayOf<Any?>(file.uri.toString(), file.size, file.modified, folder.toString())
+        )
+        execSQL(
+            """
+            DELETE FROM ratings
+            WHERE folder = ? AND NOT EXISTS (
+                SELECT 1 FROM rated_documents WHERE rating_id = ratings.id
+            )
+            """.trimIndent(),
+            arrayOf(folder.toString())
+        )
+    }
+
     fun relocate(folder: Uri, previous: List<MediaDocument>, current: MediaDocument) =
         writableDatabase.transaction {
             val record = read(folder).firstOrNull { entry -> previous.any(entry::matches) }

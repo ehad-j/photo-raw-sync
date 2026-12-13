@@ -28,6 +28,21 @@
         app:srcCompat="@drawable/ic_play"
         app:tint="@android:color/white" />
 
+    <CheckBox
+        android:id="@+id/gallery_delete_check"
+        android:layout_width="32dp"
+        android:layout_height="32dp"
+        android:layout_gravity="center"
+        android:background="@drawable/gallery_format_background"
+        android:buttonTint="@android:color/white"
+        android:clickable="false"
+        android:focusable="false"
+        android:gravity="center"
+        android:importantForAccessibility="no"
+        android:minHeight="0dp"
+        android:minWidth="0dp"
+        android:visibility="gone" />
+
     <TextView
         android:id="@+id/gallery_rating_badge"
         android:layout_width="wrap_content"

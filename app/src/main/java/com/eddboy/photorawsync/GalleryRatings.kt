@@ -109,6 +109,19 @@ internal class GalleryRatings(context: Context) {
         }
     }
 
+    suspend fun knownFingerprints(folder: Uri, files: List<MediaDocument>): Map<Uri, String> = withContext(disk) {
+        val records = database.read(folder).groupBy(RatedDocument::uri)
+        files.mapNotNull { file ->
+            records[file.uri.toString()]?.firstOrNull { it.matches(file) && it.digest != null }
+                ?.digest?.let { file.uri to it }
+        }.toMap()
+    }
+
+    suspend fun forgetDeleted(folder: Uri, file: MediaDocument) = withContext(disk) {
+        database.forgetDeleted(folder, file)
+        revision.update { it + 1 }
+    }
+
     suspend fun relocate(folder: Uri, previous: List<MediaDocument>, current: MediaDocument) = withContext(disk) {
         database.relocate(folder, previous, current)
     }

@@ -11,7 +11,6 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -20,6 +19,7 @@ import java.io.IOException
 import java.util.Locale
 
 internal val destinationOperations = Mutex()
+internal val destinationFileChanges = MutableStateFlow(0L)
 
 internal class RejectedMoveException(@get:StringRes val explanation: Int) : IOException()
 
@@ -60,7 +60,7 @@ internal class RejectedMoves(
                 }
                 RejectedMoveSummary(moved, pending.size - moved, reason)
             } finally {
-                revisions.update { it + 1 }
+                destinationFileChanges.update { it + 1 }
             }
         }
     }
@@ -71,7 +71,7 @@ internal class RejectedMoves(
                 val root = directory(folder, DocumentsContract.getTreeDocumentId(folder))
                 transfer(folder, item, archive(folder, root, create = false), root, intoArchive = false)
             } finally {
-                revisions.update { it + 1 }
+                destinationFileChanges.update { it + 1 }
             }
         }
     }
@@ -178,8 +178,4 @@ internal class RejectedMoves(
     private data class Directory(val uri: Uri, val files: MutableMap<Uri, MediaDocument>)
     private data class Transfer(val original: MediaDocument, val uri: Uri, var current: MediaDocument? = null)
 
-    companion object {
-        private val revisions = MutableStateFlow(0L)
-        val changes = revisions.asStateFlow()
-    }
 }

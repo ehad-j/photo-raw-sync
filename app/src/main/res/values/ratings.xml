@@ -42,6 +42,29 @@
         <item quantity="one">Moved %d item to _rejected</item>
         <item quantity="other">Moved %d items to _rejected</item>
     </plurals>
+    <string name="cull_select_to_delete">Select to delete</string>
+    <string name="cull_select_all">Select all</string>
+    <string name="cull_deselect_all">Deselect all</string>
+    <string name="cull_delete">Delete</string>
+    <string name="cull_delete_selected">Delete (%1$d)</string>
+    <string name="cull_deleting">Deleting…</string>
+    <string name="cull_delete_permanently">Delete permanently</string>
+    <string name="cull_delete_confirm_title">Delete selected items?</string>
+    <string name="cull_delete_confirm_message">Permanently delete %1$s (%2$s) from _rejected? This can’t be undone.</string>
+    <string name="cull_delete_failed">Couldn’t delete the selected files. Check that they’re still in _rejected and the folder allows deletion.</string>
+    <string name="cull_delete_partial">Deleted %1$d of %2$d files. You can retry the remaining files.</string>
+    <plurals name="cull_delete_item_count">
+        <item quantity="one">%d item</item>
+        <item quantity="other">%d items</item>
+    </plurals>
+    <plurals name="cull_delete_file_count">
+        <item quantity="one">%d file</item>
+        <item quantity="other">%d files</item>
+    </plurals>
+    <plurals name="cull_deleted_files">
+        <item quantity="one">Deleted %d file</item>
+        <item quantity="other">Deleted %d files</item>
+    </plurals>
     <plurals name="rating_stars">
         <item quantity="one">%d star</item>
         <item quantity="other">%d stars</item>

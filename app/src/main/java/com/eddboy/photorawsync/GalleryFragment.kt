@@ -2,6 +2,7 @@ package com.eddboy.photorawsync
 
 import android.content.Context
 import android.database.sqlite.SQLiteException
+import android.net.Uri
 import android.os.Bundle
 import android.util.AttributeSet
 import android.view.LayoutInflater
@@ -9,10 +10,13 @@ import android.view.Menu
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.activity.OnBackPressedCallback
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.widget.PopupMenu
 import androidx.core.view.isVisible
 import androidx.fragment.app.Fragment
@@ -22,6 +26,8 @@ import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.button.MaterialButton
+import com.google.android.material.color.MaterialColors
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -46,6 +52,11 @@ class GalleryFragment : Fragment(R.layout.screen_gallery) {
     private var listedFolder: SelectedFolder? = null
     private var loadedItems: List<GalleryItem>? = null
     private var movingRejected = false
+    private var deletingRejected = false
+    private var selectingRejected = false
+    private val selectedRejected = mutableSetOf<Uri>()
+    private var deleteConfirmation: AlertDialog? = null
+    private var selectionBack: OnBackPressedCallback? = null
     private var selection = GallerySelection()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -64,8 +75,17 @@ class GalleryFragment : Fragment(R.layout.screen_gallery) {
         val grid = view.requireViewById<RecyclerView>(R.id.gallery_grid)
         val layout = GridLayoutManager(requireContext(), 1)
         val thumbnails = ThumbnailAdapter(scope, galleryImages) { item ->
-            listedFolder?.takeUnless { movingRejected }?.let { folder ->
-                startActivity(ImageViewerActivity.intent(host, folder.uri, item.primary.uri, selection))
+            when {
+                movingRejected || deletingRejected -> Unit
+                selectingRejected -> {
+                    if (!item.archived) return@ThumbnailAdapter
+                    val uri = item.primary.uri
+                    if (!selectedRejected.add(uri)) selectedRejected.remove(uri)
+                    renderItems()
+                }
+                else -> listedFolder?.let { folder ->
+                    startActivity(ImageViewerActivity.intent(host, folder.uri, item.primary.uri, selection))
+                }
             }
         }
         viewScope = scope
@@ -75,6 +95,16 @@ class GalleryFragment : Fragment(R.layout.screen_gallery) {
         grid.adapter = thumbnails
         bindFilters(view.requireViewById(R.id.gallery_filters), grid)
         view.requireViewById<View>(R.id.gallery_move_rejected).setOnClickListener { moveRejected() }
+        view.requireViewById<View>(R.id.gallery_select_rejected).setOnClickListener {
+            selectingRejected = true
+            renderItems()
+        }
+        view.requireViewById<View>(R.id.gallery_select_all_rejected).setOnClickListener { toggleAllRejected() }
+        view.requireViewById<View>(R.id.gallery_cancel_delete_selection).setOnClickListener { cancelDeleteSelection() }
+        view.requireViewById<View>(R.id.gallery_delete_rejected).setOnClickListener { confirmDeleteRejected() }
+        selectionBack = object : OnBackPressedCallback(false) {
+            override fun handleOnBackPressed() = cancelDeleteSelection()
+        }.also { host.onBackPressedDispatcher.addCallback(viewLifecycleOwner, it) }
         grid.addOnLayoutChangeListener { _, left, _, right, _, oldLeft, _, oldRight, _ ->
             if (right - left != oldRight - oldLeft) {
                 val space = right - left - grid.paddingLeft - grid.paddingRight
@@ -114,6 +144,7 @@ class GalleryFragment : Fragment(R.layout.screen_gallery) {
             isChecked = selection.rejectedOnly
             setOnClickListener {
                 selection = selection.copy(rejectedOnly = !selection.rejectedOnly)
+                if (!selection.rejectedOnly) resetDeleteSelection()
                 isChecked = selection.rejectedOnly
                 renderItems()
                 grid.scrollToPosition(0)
@@ -170,7 +201,7 @@ class GalleryFragment : Fragment(R.layout.screen_gallery) {
         val model = ViewModelProvider(requireActivity())[SyncViewModel::class.java]
         refresh = viewScope?.launch {
             model.state.map { it.phone to it.syncing }.distinctUntilChanged()
-                .combine(RejectedMoves.changes) { folders, _ -> folders }
+                .combine(destinationFileChanges) { folders, _ -> folders }
                 .collectLatest { (folder, _) -> showFolder(folder) }
         }
     }
@@ -182,6 +213,9 @@ class GalleryFragment : Fragment(R.layout.screen_gallery) {
     }
 
     override fun onDestroyView() {
+        deleteConfirmation?.dismiss()
+        deleteConfirmation = null
+        selectionBack = null
         view?.findViewById<RecyclerView>(R.id.gallery_grid)?.adapter = null
         viewScope?.cancel()
         viewScope = null
@@ -249,7 +283,7 @@ class GalleryFragment : Fragment(R.layout.screen_gallery) {
     private fun moveRejected() {
         val folder = listedFolder ?: return
         val items = loadedItems?.let { selection.applyTo(it) }?.filterNot(GalleryItem::archived).orEmpty()
-        if (!selection.rejectedOnly || items.isEmpty() || movingRejected) return
+        if (!selection.rejectedOnly || items.isEmpty() || movingRejected || selectingRejected || deletingRejected) return
         val mover = RejectedMoves(requireContext().applicationContext)
         viewScope?.launch {
             movingRejected = true
@@ -276,17 +310,114 @@ class GalleryFragment : Fragment(R.layout.screen_gallery) {
         }
     }
 
-    private fun renderItems() {
-        val items = loadedItems?.let { selection.applyTo(it) }
+    private fun archivedItems(): List<GalleryItem> =
+        loadedItems?.let { selection.applyTo(it) }?.filter(GalleryItem::archived).orEmpty()
+
+    private fun toggleAllRejected() {
+        val keys = archivedItems().map { it.primary.uri }
+        if (selectedRejected.containsAll(keys)) selectedRejected.clear() else selectedRejected.addAll(keys)
+        renderItems()
+    }
+
+    private fun cancelDeleteSelection() {
+        resetDeleteSelection()
+        renderItems()
+    }
+
+    private fun resetDeleteSelection() {
+        selectingRejected = false
+        selectedRejected.clear()
+    }
+
+    private fun confirmDeleteRejected() {
+        val folder = listedFolder ?: return
+        if (movingRejected || deletingRejected || !selectingRejected || !selection.rejectedOnly) return
+        val items = archivedItems().filter { it.primary.uri in selectedRejected }
+        if (items.isEmpty()) return
+        val itemCount = resources.getQuantityString(R.plurals.cull_delete_item_count, items.size, items.size)
+        val files = items.sumOf { it.files.size }
+        val fileCount = resources.getQuantityString(R.plurals.cull_delete_file_count, files, files)
+        deleteConfirmation = MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.cull_delete_confirm_title)
+            .setMessage(getString(R.string.cull_delete_confirm_message, itemCount, fileCount))
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.cull_delete_permanently) { _, _ -> deleteRejected(folder.uri, items) }
+            .show().also { dialog ->
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).apply {
+                    setTextColor(MaterialColors.getColor(this, com.google.android.material.R.attr.colorError))
+                }
+            }
+    }
+
+    private fun deleteRejected(folder: Uri, items: List<GalleryItem>) {
+        val deleter = RejectedDeletes(requireContext().applicationContext)
+        viewScope?.launch {
+            deletingRejected = true
+            renderItems()
+            try {
+                val result = deleter.delete(folder, items)
+                val message = when {
+                    result.failedFiles == 0 -> resources.getQuantityString(
+                        R.plurals.cull_deleted_files, result.deletedFiles, result.deletedFiles
+                    )
+                    result.deletedFiles == 0 -> getString(R.string.cull_delete_failed)
+                    else -> getString(
+                        R.string.cull_delete_partial, result.deletedFiles, result.deletedFiles + result.failedFiles
+                    )
+                }
+                Snackbar.make(requireView(), message, Snackbar.LENGTH_LONG).show()
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                Snackbar.make(requireView(), R.string.cull_delete_failed, Snackbar.LENGTH_LONG).show()
+            } finally {
+                deletingRejected = false
+                resetDeleteSelection()
+                if (view != null) renderItems()
+            }
+        }
+    }
+
+    private fun showRejectedActions(items: List<GalleryItem>?) {
+        val archived = if (selection.rejectedOnly) items.orEmpty().filter(GalleryItem::archived) else emptyList()
+        if (items != null) selectedRejected.retainAll(archived.mapTo(mutableSetOf()) { it.primary.uri })
         val pending = if (selection.rejectedOnly) items.orEmpty().count { !it.archived } else 0
-        requireView().requireViewById<MaterialButton>(R.id.gallery_move_rejected).apply {
-            isVisible = pending > 0 || movingRejected
-            isEnabled = pending > 0 && !movingRejected
+        val view = requireView()
+        view.requireViewById<MaterialButton>(R.id.gallery_move_rejected).apply {
+            isVisible = !selectingRejected && (pending > 0 || movingRejected)
+            isEnabled = pending > 0 && !movingRejected && !deletingRejected
             text = if (movingRejected) getText(R.string.cull_moving) else {
                 resources.getQuantityString(R.plurals.cull_move_rejected, pending, pending)
             }
         }
-        requireNotNull(adapter).submitList(items.orEmpty())
+        view.requireViewById<View>(R.id.gallery_select_rejected).isVisible =
+            archived.isNotEmpty() && !selectingRejected && !movingRejected && !deletingRejected
+        view.requireViewById<View>(R.id.gallery_delete_actions).isVisible = selectingRejected
+        view.requireViewById<MaterialButton>(R.id.gallery_select_all_rejected).apply {
+            isEnabled = archived.isNotEmpty() && !deletingRejected
+            setText(if (archived.isNotEmpty() && selectedRejected.size == archived.size) {
+                R.string.cull_deselect_all
+            } else R.string.cull_select_all)
+        }
+        view.requireViewById<View>(R.id.gallery_cancel_delete_selection).isEnabled = !deletingRejected
+        view.requireViewById<MaterialButton>(R.id.gallery_delete_rejected).apply {
+            isEnabled = selectedRejected.isNotEmpty() && !deletingRejected
+            text = when {
+                deletingRejected -> getText(R.string.cull_deleting)
+                selectedRejected.isEmpty() -> getText(R.string.cull_delete)
+                else -> getString(R.string.cull_delete_selected, selectedRejected.size)
+            }
+        }
+        selectionBack?.isEnabled = selectingRejected && !deletingRejected
+    }
+
+    private fun renderItems() {
+        val visible = loadedItems?.let { selection.applyTo(it) }
+        showRejectedActions(visible)
+        val items = if (selectingRejected) visible?.filter(GalleryItem::archived) else visible
+        requireNotNull(adapter).apply {
+            showDeletionSelection(selectingRejected, selectedRejected)
+            submitList(items.orEmpty())
+        }
         requireView().requireViewById<RecyclerView>(R.id.gallery_grid).isVisible = !items.isNullOrEmpty()
         if (items != null) {
             val emptyMessage = when {
@@ -331,6 +462,16 @@ private class ThumbnailAdapter(
     private val images: GalleryImages,
     private val open: (GalleryItem) -> Unit
 ) : ListAdapter<GalleryItem, ThumbnailAdapter.Tile>(ItemDiff) {
+    private var selecting = false
+    private var selected = emptySet<Uri>()
+
+    fun showDeletionSelection(selecting: Boolean, selected: Set<Uri>) {
+        if (this.selecting == selecting && this.selected == selected) return
+        this.selecting = selecting
+        this.selected = selected.toSet()
+        notifyItemRangeChanged(0, itemCount, DeletionSelectionChanged)
+    }
+
     init {
         stateRestorationPolicy = StateRestorationPolicy.PREVENT_WHEN_EMPTY
     }
@@ -342,7 +483,7 @@ private class ThumbnailAdapter(
         val photo = getItem(position)
         holder.load?.cancel()
         holder.format.text = formatLabel(holder.itemView.context, photo)
-        holder.play.isVisible = photo.primary.isVideo
+        bindDeletionSelection(holder, photo)
         holder.archived.isVisible = photo.archived
         bindRating(holder, photo)
         holder.image.scaleType = ImageView.ScaleType.CENTER
@@ -356,11 +497,20 @@ private class ThumbnailAdapter(
     }
 
     override fun onBindViewHolder(holder: Tile, position: Int, payloads: MutableList<Any>) {
-        if (payloads.isNotEmpty() && payloads.all { it == RatingChanged }) {
-            bindRating(holder, getItem(position))
+        if (payloads.isNotEmpty() && payloads.all { it == RatingChanged || it == DeletionSelectionChanged }) {
+            val item = getItem(position)
+            if (RatingChanged in payloads) bindRating(holder, item)
+            if (DeletionSelectionChanged in payloads) bindDeletionSelection(holder, item)
         } else {
             super.onBindViewHolder(holder, position, payloads)
         }
+    }
+
+    private fun bindDeletionSelection(holder: Tile, item: GalleryItem) {
+        holder.deleteCheck.isVisible = selecting && item.archived
+        holder.deleteCheck.isChecked = holder.deleteCheck.isVisible && item.primary.uri in selected
+        holder.itemView.isSelected = holder.deleteCheck.isChecked
+        holder.play.isVisible = item.primary.isVideo && !holder.deleteCheck.isVisible
     }
 
     private fun bindRating(holder: Tile, photo: GalleryItem) {
@@ -406,10 +556,12 @@ private class ThumbnailAdapter(
         val format: TextView = view.requireViewById(R.id.gallery_format)
         val rating: TextView = view.requireViewById(R.id.gallery_rating_badge)
         val archived: View = view.requireViewById(R.id.gallery_archived_badge)
+        val deleteCheck: CheckBox = view.requireViewById(R.id.gallery_delete_check)
         var load: Job? = null
     }
 
     private data object RatingChanged
+    private data object DeletionSelectionChanged
 
     private object ItemDiff : DiffUtil.ItemCallback<GalleryItem>() {
         override fun areItemsTheSame(oldItem: GalleryItem, newItem: GalleryItem): Boolean =

@@ -488,11 +488,104 @@ class MediaImporterTest {
         assertFalse(phone.resolve("photo.jpg").exists())
     }
 
+    @Test
+    fun deletingAnArchivedPairAndVideoKeepsUnselectedFilesAndHonorsSkipDeleted() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val phone = files.newFolder("delete-phone")
+        val card = files.newFolder("delete-card")
+        val archive = phone.resolve("_rejected").apply { mkdir() }
+        for (name in listOf("shot.jpg", "shot.raf", "clip.mp4")) {
+            card.resolve(name).writeText("original bytes for $name")
+            archive.resolve(name).writeText("original bytes for $name")
+        }
+        archive.resolve("keep.jpg").writeText("keep archive")
+        val root = phone.resolve("keep-root.jpg").apply { writeText("keep root") }
+        registerTestDocuments(context)
+        val source = DocumentsContract.buildTreeDocumentUri(AUTHORITY, card.name)
+        val destination = DocumentsContract.buildTreeDocumentUri(AUTHORITY, phone.name)
+        val images = GalleryImages(context)
+        val ratings = GalleryRatings(context)
+        val listing = images.list(destination)
+        val pair = listing.single { it.rawAlternative != null }
+        ratings.toggleRating(destination, pair, 5).await()
+        val selected = listing.filter { it.primary.name in setOf("shot.jpg", "clip.mp4") }
+        assertEquals(2, selected.size)
+
+        val result = RejectedDeletes(context, ratings).delete(destination, selected)
+        assertEquals(RejectedDeleteSummary(3, 0), result)
+        assertTrue(root.isFile)
+        assertEquals(listOf("keep.jpg"), archive.list()!!.toList())
+        GalleryRatingStore(context).use { assertTrue(it.read(destination).isEmpty()) }
+
+        val importer = MediaImporter(context)
+        assertEquals(3, importer.sync(source, destination) {}.skipped)
+        assertEquals(3, importer.sync(source, destination, skipDeletedFiles = false) {}.copied)
+        val restored = ratings.applyTo(destination, images.list(destination))
+            .single { it.primary.name == "shot.jpg" }
+        assertFalse(restored.rejected)
+        assertEquals(null, restored.rating)
+    }
+
+    @Test
+    fun aPartialDeletionKeepsTheRemainingRawRatedAndAvailableForRetry() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val phone = files.newFolder("partial-delete")
+        val archive = phone.resolve("_rejected").apply { mkdir() }
+        val jpeg = archive.resolve("shot.jpg").apply { writeText("jpeg bytes") }
+        val raw = archive.resolve("shot.raf").apply { writeText("raw bytes") }
+        var rejectRawDelete = true
+        registerTestDocuments(context, rejectDelete = { rejectRawDelete && it == raw })
+        val destination = DocumentsContract.buildTreeDocumentUri(AUTHORITY, phone.name)
+        val images = GalleryImages(context)
+        val ratings = GalleryRatings(context)
+        val pair = images.list(destination).single()
+        ratings.toggleRating(destination, pair, 4).await()
+        val deleter = RejectedDeletes(context, ratings)
+
+        assertEquals(RejectedDeleteSummary(1, 1), deleter.delete(destination, listOf(pair)))
+        assertFalse(jpeg.exists())
+        assertTrue(raw.isFile)
+        val remaining = ratings.applyTo(destination, images.list(destination)).single()
+        assertTrue(remaining.archived)
+        assertTrue(remaining.rejected)
+        assertEquals(4, remaining.rating)
+
+        rejectRawDelete = false
+        assertEquals(RejectedDeleteSummary(1, 0), deleter.delete(destination, listOf(remaining)))
+        assertFalse(raw.exists())
+        GalleryRatingStore(context).use { assertTrue(it.read(destination).isEmpty()) }
+    }
+
+    @Test
+    fun deletionRechecksTheConfirmedPairAndLeavesFilesOutsideRejectedInPlace() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val phone = files.newFolder("changed-delete")
+        val archive = phone.resolve("_rejected").apply { mkdir() }
+        val jpeg = archive.resolve("shot.jpg").apply { writeText("jpeg bytes") }
+        val raw = archive.resolve("shot.raf").apply { writeText("raw bytes") }
+        val rootFile = phone.resolve("root.jpg").apply { writeText("root jpeg") }
+        registerTestDocuments(context)
+        val destination = DocumentsContract.buildTreeDocumentUri(AUTHORITY, phone.name)
+        val images = GalleryImages(context)
+        val listing = images.list(destination)
+        val pair = listing.single { it.archived }
+        val root = listing.single { !it.archived }
+        val staleRootSelection = root.copy(primary = root.primary.copy(inRejectedFolder = true))
+        raw.writeText("replacement raw content")
+        val deleter = RejectedDeletes(context, GalleryRatings(context))
+
+        assertEquals(RejectedDeleteSummary(0, 3), deleter.delete(destination, listOf(pair, staleRootSelection)))
+        assertEquals("jpeg bytes", jpeg.readText())
+        assertEquals("replacement raw content", raw.readText())
+        assertEquals("root jpeg", rootFile.readText())
+    }
+
     private fun registerTestDocuments(
         context: Context,
+        rejectDelete: (File) -> Boolean = { false },
         rejectMove: (File, File) -> Boolean = { _, _ -> false }
     ) {
-        val provider = TestDocuments(files.root, rejectMove)
+        val provider = TestDocuments(files.root, rejectDelete, rejectMove)
         provider.attachInfo(context, ProviderInfo().apply {
             authority = AUTHORITY
             packageName = context.packageName
@@ -506,6 +599,7 @@ class MediaImporterTest {
 
     private class TestDocuments(
         private val root: File,
+        private val rejectDelete: (File) -> Boolean,
         private val rejectMove: (File, File) -> Boolean
     ) : DocumentsProvider() {
         override fun onCreate(): Boolean = true
@@ -551,6 +645,11 @@ class MediaImporterTest {
             return id(moved)
         }
 
+        override fun deleteDocument(documentId: String) {
+            val file = root.resolve(documentId)
+            if (rejectDelete(file) || !file.delete()) throw FileNotFoundException("Delete unavailable")
+        }
+
         override fun renameDocument(documentId: String, displayName: String): String {
             val file = root.resolve(documentId)
             val renamed = file.resolveSibling(displayName)
@@ -572,7 +671,7 @@ class MediaImporterTest {
                             Document.COLUMN_LAST_MODIFIED -> file.lastModified()
                             Document.COLUMN_FLAGS -> if (file.isDirectory) {
                                 Document.FLAG_DIR_SUPPORTS_CREATE
-                            } else Document.FLAG_SUPPORTS_MOVE
+                            } else Document.FLAG_SUPPORTS_MOVE or Document.FLAG_SUPPORTS_DELETE
                             else -> null
                         })
                     }
