@@ -45,7 +45,14 @@ internal class ViewerAdapter(
     override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
         when (holder) {
             is PhotoPage -> bindPhoto(holder, position)
-            is ViewerVideoPage -> holder.uri = items[position].primary.uri
+            is ViewerVideoPage -> {
+                val uri = items[position].primary.uri
+                if (holder.uri != uri) {
+                    if (holder === playingPage) releaseActiveVideo()
+                    holder.uri = uri
+                    if (holder in attachedVideoPages) updateVideo()
+                }
+            }
         }
     }
 

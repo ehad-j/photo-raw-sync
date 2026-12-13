@@ -59,23 +59,18 @@
         android:textStyle="bold"
         android:visibility="gone" />
 
-    <TextView
-        android:id="@+id/gallery_archived_badge"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
+    <androidx.appcompat.widget.AppCompatImageView
+        android:id="@+id/gallery_rejected_badge"
+        android:layout_width="24dp"
+        android:layout_height="24dp"
         android:layout_gravity="top|end"
         android:layout_margin="6dp"
         android:background="@drawable/gallery_format_background"
-        android:ellipsize="end"
         android:importantForAccessibility="no"
-        android:includeFontPadding="false"
-        android:maxLines="1"
-        android:paddingHorizontal="4dp"
-        android:paddingVertical="3dp"
-        android:text="@string/cull_archive_name"
-        android:textColor="@android:color/white"
-        android:textSize="11sp"
-        android:visibility="gone" />
+        android:padding="2dp"
+        android:visibility="gone"
+        app:srcCompat="@drawable/ic_rejected"
+        app:tint="?attr/colorError" />
 
     <TextView
         android:id="@+id/gallery_format"

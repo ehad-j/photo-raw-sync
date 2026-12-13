@@ -52,6 +52,7 @@ class GalleryFragment : Fragment(R.layout.screen_gallery) {
     private var listedFolder: SelectedFolder? = null
     private var loadedItems: List<GalleryItem>? = null
     private var movingRejected = false
+    private var triedEarlierMoves = false
     private var deletingRejected = false
     private var selectingRejected = false
     private val selectedRejected = mutableSetOf<Uri>()
@@ -94,7 +95,6 @@ class GalleryFragment : Fragment(R.layout.screen_gallery) {
         grid.layoutManager = layout
         grid.adapter = thumbnails
         bindFilters(view.requireViewById(R.id.gallery_filters), grid)
-        view.requireViewById<View>(R.id.gallery_move_rejected).setOnClickListener { moveRejected() }
         view.requireViewById<View>(R.id.gallery_select_rejected).setOnClickListener {
             selectingRejected = true
             renderItems()
@@ -144,9 +144,13 @@ class GalleryFragment : Fragment(R.layout.screen_gallery) {
             isChecked = selection.rejectedOnly
             setOnClickListener {
                 selection = selection.copy(rejectedOnly = !selection.rejectedOnly)
-                if (!selection.rejectedOnly) resetDeleteSelection()
+                if (!selection.rejectedOnly) {
+                    resetDeleteSelection()
+                    triedEarlierMoves = false
+                }
                 isChecked = selection.rejectedOnly
                 renderItems()
+                moveEarlierRejections()
                 grid.scrollToPosition(0)
             }
             row.addView(this)
@@ -233,6 +237,7 @@ class GalleryFragment : Fragment(R.layout.screen_gallery) {
         title.text = folder?.name
 
         if (folder != listedFolder) {
+            triedEarlierMoves = false
             listedFolder = null
             loadedItems = null
             renderItems()
@@ -276,29 +281,29 @@ class GalleryFragment : Fragment(R.layout.screen_gallery) {
                     items
                 }
                 renderItems()
+                moveEarlierRejections()
             }
         }
     }
 
-    private fun moveRejected() {
+    private fun moveEarlierRejections() {
         val folder = listedFolder ?: return
-        val items = loadedItems?.let { selection.applyTo(it) }?.filterNot(GalleryItem::archived).orEmpty()
-        if (!selection.rejectedOnly || items.isEmpty() || movingRejected || selectingRejected || deletingRejected) return
+        if (!selection.rejectedOnly || triedEarlierMoves || movingRejected || selectingRejected || deletingRejected) return
+        val items = loadedItems.orEmpty().filter { it.rejected && !it.archived }
+        if (items.isEmpty()) return
+
+        triedEarlierMoves = true
         val mover = RejectedMoves(requireContext().applicationContext)
         viewScope?.launch {
             movingRejected = true
             renderItems()
             try {
                 val result = mover.move(folder.uri, items)
-                val message = when {
-                    result.failed == 0 -> resources.getQuantityString(R.plurals.cull_moved, result.moved, result.moved)
-                    result.moved == 0 -> getString(result.explanation ?: R.string.cull_move_failed)
-                    else -> getString(
-                        R.string.cull_move_partial, result.moved, result.failed,
-                        getString(result.explanation ?: R.string.cull_move_failed)
-                    )
+                if (result.failed > 0) {
+                    Snackbar.make(
+                        requireView(), result.explanation ?: R.string.cull_move_failed, Snackbar.LENGTH_LONG
+                    ).show()
                 }
-                Snackbar.make(requireView(), message, Snackbar.LENGTH_LONG).show()
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 val reason = (e as? RejectedMoveException)?.explanation ?: R.string.cull_move_failed
@@ -380,15 +385,7 @@ class GalleryFragment : Fragment(R.layout.screen_gallery) {
     private fun showRejectedActions(items: List<GalleryItem>?) {
         val archived = if (selection.rejectedOnly) items.orEmpty().filter(GalleryItem::archived) else emptyList()
         if (items != null) selectedRejected.retainAll(archived.mapTo(mutableSetOf()) { it.primary.uri })
-        val pending = if (selection.rejectedOnly) items.orEmpty().count { !it.archived } else 0
         val view = requireView()
-        view.requireViewById<MaterialButton>(R.id.gallery_move_rejected).apply {
-            isVisible = !selectingRejected && (pending > 0 || movingRejected)
-            isEnabled = pending > 0 && !movingRejected && !deletingRejected
-            text = if (movingRejected) getText(R.string.cull_moving) else {
-                resources.getQuantityString(R.plurals.cull_move_rejected, pending, pending)
-            }
-        }
         view.requireViewById<View>(R.id.gallery_select_rejected).isVisible =
             archived.isNotEmpty() && !selectingRejected && !movingRejected && !deletingRejected
         view.requireViewById<View>(R.id.gallery_delete_actions).isVisible = selectingRejected
@@ -484,7 +481,7 @@ private class ThumbnailAdapter(
         holder.load?.cancel()
         holder.format.text = formatLabel(holder.itemView.context, photo)
         bindDeletionSelection(holder, photo)
-        holder.archived.isVisible = photo.archived
+        holder.rejected.isVisible = photo.rejected
         bindRating(holder, photo)
         holder.image.scaleType = ImageView.ScaleType.CENTER
         holder.image.setImageResource(R.drawable.ic_photo_placeholder)
@@ -527,8 +524,8 @@ private class ThumbnailAdapter(
         val ratedDescription = if (stars == null) mediaDescription else {
             context.getString(R.string.gallery_rated_description, mediaDescription, ratingDescription(context, stars))
         }
-        holder.itemView.contentDescription = if (photo.archived) {
-            context.getString(R.string.cull_archived_description, ratedDescription)
+        holder.itemView.contentDescription = if (photo.rejected) {
+            context.getString(R.string.cull_rejected_description, ratedDescription)
         } else ratedDescription
     }
 
@@ -555,7 +552,7 @@ private class ThumbnailAdapter(
         val play: View = view.requireViewById(R.id.gallery_video_play)
         val format: TextView = view.requireViewById(R.id.gallery_format)
         val rating: TextView = view.requireViewById(R.id.gallery_rating_badge)
-        val archived: View = view.requireViewById(R.id.gallery_archived_badge)
+        val rejected: View = view.requireViewById(R.id.gallery_rejected_badge)
         val deleteCheck: CheckBox = view.requireViewById(R.id.gallery_delete_check)
         var load: Job? = null
     }

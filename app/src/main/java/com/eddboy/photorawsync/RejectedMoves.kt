@@ -32,6 +32,21 @@ internal class RejectedMoves(
     private val resolver = context.contentResolver
     private val documents = FolderDocuments(resolver)
 
+    suspend fun reject(folder: Uri, item: GalleryItem): GalleryItem = withContext(Dispatchers.IO) {
+        destinationOperations.withLock {
+            try {
+                val root = directory(folder, DocumentsContract.getTreeDocumentId(folder))
+                if (item.files.filterNot(MediaDocument::inRejectedFolder).any { !supportsMove(it) }) {
+                    throw RejectedMoveException(R.string.cull_move_unsupported)
+                }
+                transfer(folder, item, root, archive(folder, root, create = true), intoArchive = true)
+            } finally {
+                destinationFileChanges.update { it + 1 }
+            }
+        }
+    }
+
+    /** Finish transfers for items marked by older versions or interrupted during a move. */
     suspend fun move(folder: Uri, items: List<GalleryItem>): RejectedMoveSummary = withContext(Dispatchers.IO) {
         destinationOperations.withLock {
             try {
@@ -65,7 +80,7 @@ internal class RejectedMoves(
         }
     }
 
-    suspend fun restore(folder: Uri, item: GalleryItem) = withContext(Dispatchers.IO) {
+    suspend fun restore(folder: Uri, item: GalleryItem): GalleryItem = withContext(Dispatchers.IO) {
         destinationOperations.withLock {
             try {
                 val root = directory(folder, DocumentsContract.getTreeDocumentId(folder))
@@ -82,7 +97,7 @@ internal class RejectedMoves(
         from: Directory,
         to: Directory,
         intoArchive: Boolean
-    ) {
+    ): GalleryItem {
         val pending = item.files.filter { it.inRejectedFolder != intoArchive }.map { file ->
             from.files[file.uri]?.takeIf { it.size == file.size && it.modified == file.modified }
                 ?: throw RejectedMoveException(R.string.cull_move_stale)
@@ -94,11 +109,11 @@ internal class RejectedMoves(
             throw RejectedMoveException(R.string.cull_move_conflict)
         }
 
-        ratings.prepareMove(folder, item)
-        // Finish one logical item at a time, even if the user leaves the screen.
-        withContext(NonCancellable) {
+        // Finish or roll back this item even when the user leaves the screen.
+        return withContext(NonCancellable) {
             val moved = mutableListOf<Transfer>()
             try {
+                ratings.prepareMove(folder, item)
                 for (file in pending) {
                     val uri = moveDocument(folder, file.uri, from.uri, to.uri)
                     val transfer = Transfer(file, uri)
@@ -108,25 +123,22 @@ internal class RejectedMoves(
                     ratings.relocate(folder, listOf(file), current)
                 }
                 val replacements = moved.associate { it.original.uri to requireNotNull(it.current) }
-                if (!intoArchive) {
-                    val restored = item.copy(
-                        primary = replacements[item.primary.uri] ?: item.primary,
-                        rawAlternative = item.rawAlternative?.let { replacements[it.uri] ?: it }
-                    )
-                    ratings.setRejected(folder, restored, false).await()
-                }
+                val transferred = item.withDocuments(replacements).copy(rejected = intoArchive)
+                if (!intoArchive) ratings.setRejected(folder, transferred, false).await()
                 for ((original, current) in replacements) {
                     from.files.remove(original)
                     to.files[current.uri] = current
                 }
+                transferred
             } catch (error: Exception) {
-                // Roll back native moves in reverse order. Saved fingerprints can recover a split
-                // pair on the next scan if the provider can no longer move one of the files back.
+                val rolledBack = mutableMapOf<Uri, MediaDocument>()
                 for (transfer in moved.asReversed()) {
                     try {
                         val uri = moveDocument(folder, transfer.uri, to.uri, from.uri)
                         val restored = documents.document(folder, uri)
+                            .copy(inRejectedFolder = transfer.original.inRejectedFolder)
                         ratings.relocate(folder, listOfNotNull(transfer.current, transfer.original), restored)
+                        rolledBack[transfer.original.uri] = restored
                         from.files.remove(transfer.original.uri)
                         from.files[restored.uri] = restored
                     } catch (rollback: Exception) {
@@ -135,10 +147,25 @@ internal class RejectedMoves(
                         transfer.current?.let { to.files[it.uri] = it }
                     }
                 }
+                // Keep an interrupted pair recoverable. If a fresh rejection failed cleanly,
+                // return the item to its prior active state.
+                if (intoArchive && !item.rejected && error.suppressed.isEmpty()) {
+                    try {
+                        ratings.setRejected(folder, item.withDocuments(rolledBack), false).await()
+                    } catch (rollback: Exception) {
+                        error.addSuppressed(rollback)
+                    }
+                }
                 throw error
             }
         }
     }
+
+    private fun GalleryItem.withDocuments(replacements: Map<Uri, MediaDocument>): GalleryItem =
+        copy(
+            primary = replacements[primary.uri] ?: primary,
+            rawAlternative = rawAlternative?.let { replacements[it.uri] ?: it }
+        )
 
     private fun supportsMove(file: MediaDocument): Boolean =
         file.flags and Document.FLAG_SUPPORTS_MOVE != 0

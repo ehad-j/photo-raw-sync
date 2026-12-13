@@ -371,7 +371,7 @@ class MediaImporterTest {
     }
 
     @Test
-    fun movingARejectedPairPreservesStarsAndPreventsSyncFromRestoringItToTheRoot() = runBlocking {
+    fun rejectingAPairMovesItImmediatelyAndUndoRestoresItWithItsRating() = runBlocking {
         val context = RuntimeEnvironment.getApplication()
         val card = files.newFolder("move-card")
         val phone = files.newFolder("move-phone")
@@ -388,11 +388,11 @@ class MediaImporterTest {
         val moves = RejectedMoves(context, ratings)
         val original = images.list(destination).single()
         ratings.toggleRating(destination, original, 4).await()
-        ratings.setRejected(destination, original, true).await()
-        val marked = ratings.applyTo(destination, images.list(destination))
-        assertEquals(RejectedMoveSummary(1, 0, null), moves.move(destination, marked))
+        val moved = moves.reject(destination, original.copy(rating = 4))
 
         val archived = ratings.applyTo(destination, images.list(destination)).single()
+        assertEquals(archived, moved)
+        assertTrue(archived.primary.uri != original.primary.uri)
         assertTrue(archived.archived)
         assertTrue(archived.rejected)
         assertEquals(4, archived.rating)
@@ -402,13 +402,41 @@ class MediaImporterTest {
         importer.clearDeletedHistory()
         assertEquals(0, importer.sync(source, destination) {}.copied)
 
-        moves.restore(destination, archived)
+        val undone = moves.restore(destination, moved)
         val restored = ratings.applyTo(destination, images.list(destination)).single()
+        assertEquals(restored, undone)
+        assertEquals(original.primary.uri, restored.primary.uri)
         assertFalse(restored.hasArchivedFiles)
         assertFalse(restored.rejected)
         assertEquals(4, restored.rating)
         assertEquals("jpeg bytes", phone.resolve("photo.jpg").readText())
         assertEquals("raw bytes", phone.resolve("photo.raf").readText())
+        assertTrue(phone.resolve("_rejected").list()!!.isEmpty())
+    }
+
+    @Test
+    fun aFailedAutomaticRejectionReturnsThePairToTheActiveGallery() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val phone = files.newFolder("reject-rollback")
+        phone.resolve("photo.jpg").writeText("jpeg bytes")
+        phone.resolve("photo.raf").writeText("raw bytes")
+        registerTestDocuments(context) { file, target ->
+            file.name == "photo.raf" && target.name == "_rejected"
+        }
+        val destination = DocumentsContract.buildTreeDocumentUri(AUTHORITY, phone.name)
+        val images = GalleryImages(context)
+        val ratings = GalleryRatings(context)
+        val original = images.list(destination).single()
+        ratings.toggleRating(destination, original, 3).await()
+        val failure = runCatching { RejectedMoves(context, ratings).reject(destination, original) }.exceptionOrNull()
+        assertTrue(failure is FileNotFoundException || failure is RejectedMoveException)
+
+        val item = ratings.applyTo(destination, images.list(destination)).single()
+        assertFalse(item.rejected)
+        assertFalse(item.hasArchivedFiles)
+        assertEquals(3, item.rating)
+        assertTrue(phone.resolve("photo.jpg").isFile)
+        assertTrue(phone.resolve("photo.raf").isFile)
         assertTrue(phone.resolve("_rejected").list()!!.isEmpty())
     }
 

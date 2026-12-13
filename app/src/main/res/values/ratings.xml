@@ -15,7 +15,9 @@
     <string name="cull_reject">Reject</string>
     <string name="cull_restore">Restore</string>
     <string name="cull_undo">Undo</string>
-    <string name="cull_marked_rejected">Marked as rejected</string>
+    <string name="cull_marked_rejected">Rejected</string>
+    <string name="cull_rejecting">Rejecting…</string>
+    <string name="cull_restoring">Restoring…</string>
     <string name="cull_rejected">Rejected</string>
     <string name="cull_empty_rejected">No rejected items match this view.</string>
     <string name="cull_save_failed">Couldn’t save the culling decision. Try again.</string>
@@ -23,10 +25,7 @@
     <string name="rating_load_failed">Couldn’t load ratings.</string>
     <string name="rating_no_matches">No items match these filters.</string>
     <string name="gallery_rated_description">%1$s, %2$s</string>
-    <string name="cull_archive_name" translatable="false">_rejected</string>
-    <string name="cull_archived_description">%1$s, in _rejected</string>
-    <string name="cull_moving">Moving rejected items…</string>
-    <string name="cull_move_partial">Moved %1$d. Couldn’t move %2$d. %3$s</string>
+    <string name="cull_rejected_description">%1$s, rejected</string>
     <string name="cull_move_failed">Couldn’t move the item. Check the folder and try again.</string>
     <string name="cull_move_unsupported">This storage provider can’t move one or more of these files.</string>
     <string name="cull_move_stale">An item’s location changed. Refresh Gallery and try again.</string>
@@ -34,14 +33,6 @@
     <string name="cull_folder_conflict">The name _rejected is already in use by another item.</string>
     <string name="cull_restore_to_gallery">Restore to Gallery</string>
     <string name="cull_restore_failed">Couldn’t move the item back. Check the folder and try again.</string>
-    <plurals name="cull_move_rejected">
-        <item quantity="one">Move %d item to _rejected</item>
-        <item quantity="other">Move %d items to _rejected</item>
-    </plurals>
-    <plurals name="cull_moved">
-        <item quantity="one">Moved %d item to _rejected</item>
-        <item quantity="other">Moved %d items to _rejected</item>
-    </plurals>
     <string name="cull_select_to_delete">Select to delete</string>
     <string name="cull_select_all">Select all</string>
     <string name="cull_deselect_all">Deselect all</string>

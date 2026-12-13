@@ -22,7 +22,7 @@ PhotoRawSync imports files Android identifies as photos or videos. It also recog
 1. Connect your card reader to your phone and select the card under **From SD card → Select device**. The first time, approve the folder in Android’s picker. To pick a source folder manually, tap **Choose a folder instead**.
 2. Under **To phone**, choose or create a folder for your imports.
 3. Tap **Sync** to import the originals.
-4. Open **Gallery** to review photos and videos. Use Android Files or your gallery app to delete unwanted copies.
+4. Open **Gallery** to review, rate, or reject photos and videos. Use **Rejected** to restore files or select them for permanent deletion.
 
 ### Gallery and viewer
 
@@ -30,8 +30,7 @@ PhotoRawSync imports files Android identifies as photos or videos. It also recog
 - The Gallery shows square, center-cropped thumbnails with format labels such as **JPEG**, **RAW**, and **JPEG + RAW**. A single JPEG and RAW with the same filename before the extension share one tile, which uses the JPEG as its thumbnail. Ambiguous matches appear as separate tiles.
 - Open a photo and use **JPEG | RAW** to switch versions when both are available. Swipe to browse, pinch or double-tap to zoom, and drag to pan when zoomed. A single tap hides or restores the viewer controls and system bars. The controls stay hidden as you swipe.
 - Choose **Show rating** from the viewer’s three-dot menu to open the rating controls. Choose **Hide rating** to close them. Tap one to five stars to rate a photo or video, or tap the selected star again to clear the rating. JPEG and RAW variants share one rating. Rated items show a star badge in fullscreen and on their gallery tiles.
-- Tap **Reject** below the stars to mark the item and advance. **Undo** restores it from the viewer, or open **Rejected** in the Gallery filters and select **Restore** on the item.
-- In **Rejected**, tap **Move … to _rejected** to move the shown rejects into a subfolder of your phone folder. Open a moved item and tap **Restore to Gallery** to move it back. Sync recognizes copies already in `_rejected`.
+- Tap **Reject** below the stars to move an item into `_rejected` in the selected phone folder and advance. **Undo** moves it back. Rejected tiles have a red icon, and **Restore to Gallery** moves a rejected item back and clears its rejection. Sync recognizes copies in `_rejected`.
 - In **Rejected**, tap **Select to delete** to choose moved photos or videos, or use **Select all** for the moved items shown by the current filters. A JPEG/RAW pair counts as one item. Review the item and file counts, then confirm **Delete permanently**. **Skip deleted files** governs whether sync can bring those files back.
 - Use **Rating** alongside **All**, **Photos**, or **Videos** to show all items, unrated items, or an exact star rating. You can rate and keep browsing through the open list with the arrows beside the stars or by swiping. The gallery applies the new ratings when you return.
 - Tap the three-dot menu and choose **Open with** to pick an installed app that supports the selected file. Use **Share** for apps that import through Android’s share sheet.
