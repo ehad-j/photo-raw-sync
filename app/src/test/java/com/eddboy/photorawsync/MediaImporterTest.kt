@@ -230,6 +230,87 @@ class MediaImporterTest {
         }
     }
 
+    @Test
+    fun pairRatingsSurviveReopeningAndClearThroughEitherVariant() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val phone = files.newFolder("rated-phone")
+        val jpg = phone.resolve("photo.jpg").apply { writeText("jpeg bytes") }
+        registerTestDocuments(context)
+        val destination = DocumentsContract.buildTreeDocumentUri(AUTHORITY, phone.name)
+        val images = GalleryImages(context)
+        val ratings = GalleryRatings(context)
+        val single = images.list(destination).single()
+        ratings.set(destination, single, 4).await()
+
+        phone.resolve("photo.raf").writeText("raw bytes")
+        val pair = images.list(destination).single()
+        assertEquals("photo.raf", pair.variant(true).name)
+        ratings.reconcile(destination, listOf(pair))
+        assertEquals(4, GalleryRatings(context).applyTo(destination, listOf(pair)).single().rating)
+        val otherFolder = DocumentsContract.buildTreeDocumentUri(AUTHORITY, "different-phone")
+        assertEquals(null, ratings.applyTo(otherFolder, listOf(pair)).single().rating)
+
+        assertTrue(jpg.delete())
+        val raw = images.list(destination).single()
+        assertEquals(4, ratings.applyTo(destination, listOf(raw)).single().rating)
+        ratings.set(destination, raw, null).await()
+        assertEquals(null, ratings.applyTo(destination, listOf(raw)).single().rating)
+        GalleryRatingStore(context).use { assertTrue(it.read(destination).isEmpty()) }
+    }
+
+    @Test
+    fun ratingsFollowRenamesAndIgnoreDifferentFilesOfTheSameSize() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val phone = files.newFolder("renamed-phone")
+        val original = phone.resolve("original.mp4").apply { writeText("first stream") }
+        registerTestDocuments(context)
+        val destination = DocumentsContract.buildTreeDocumentUri(AUTHORITY, phone.name)
+        val images = GalleryImages(context)
+        val ratings = GalleryRatings(context)
+        val items = images.list(destination)
+        ratings.set(destination, items.single(), 5).await()
+        ratings.reconcile(destination, items)
+
+        assertTrue(original.renameTo(phone.resolve("renamed.mp4")))
+        original.writeText("other stream")
+        assertTrue(original.setLastModified(System.currentTimeMillis() + 10_000))
+        val renamed = images.list(destination)
+        ratings.reconcile(destination, renamed)
+
+        val byName = ratings.applyTo(destination, renamed).associate { it.primary.name to it.rating }
+        assertEquals(mapOf("original.mp4" to null, "renamed.mp4" to 5), byName)
+    }
+
+    @Test
+    fun ratingAndMediaFiltersCombineWhileAnOpenSelectionStaysStable() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val phone = files.newFolder("filtered-phone")
+        phone.resolve("photo.jpg").writeText("jpeg bytes")
+        phone.resolve("clip.mp4").writeText("video bytes")
+        phone.resolve("second.mp4").writeText("second video")
+        registerTestDocuments(context)
+        val destination = DocumentsContract.buildTreeDocumentUri(AUTHORITY, phone.name)
+        val items = GalleryImages(context).list(destination)
+        val clip = items.single { it.primary.name == "clip.mp4" }
+        val second = items.single { it.primary.name == "second.mp4" }
+        val ratings = GalleryRatings(context)
+        val unratedVideos = GallerySelection(GalleryFilter.VIDEOS, RatingFilter.UNRATED)
+        val opened = unratedVideos.applyTo(ratings.applyTo(destination, items))
+        assertEquals(setOf(clip, second), opened.toSet())
+
+        val earlier = ratings.set(destination, clip, 1)
+        ratings.set(destination, clip, 4).await()
+        earlier.await()
+        val updated = ratings.applyTo(destination, items)
+        assertEquals(listOf(second), unratedVideos.applyTo(updated))
+        assertEquals(setOf(clip, second), opened.toSet())
+        assertEquals(listOf("clip.mp4"), GallerySelection(GalleryFilter.VIDEOS, RatingFilter.FOUR)
+            .applyTo(updated).map { it.primary.name })
+        assertTrue(GallerySelection(GalleryFilter.PHOTOS, RatingFilter.FOUR).applyTo(updated).isEmpty())
+        assertEquals(opened.map { it.primary.uri }, unratedVideos.applyTo(updated, keepOpen = clip.primary.uri)
+            .map { it.primary.uri })
+    }
+
     private fun registerTestDocuments(context: Context) {
         val provider = TestDocuments(files.root)
         provider.attachInfo(context, ProviderInfo().apply {

@@ -3,9 +3,11 @@ package com.eddboy.photorawsync
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.database.sqlite.SQLiteException
 import android.net.Uri
 import android.os.Bundle
 import android.view.View
+import android.widget.RatingBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
@@ -18,6 +20,8 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.isVisible
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.recyclerview.widget.RecyclerView
 import androidx.viewpager2.widget.ViewPager2
 import com.google.android.material.button.MaterialButton
@@ -26,6 +30,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import java.io.IOException
 
@@ -37,6 +42,9 @@ class ImageViewerActivity : AppCompatActivity() {
     private var highQualityPosition = RecyclerView.NO_POSITION
     private var currentMedia: Uri? = null
     private var currentVersion: MediaDocument? = null
+    private var currentItem: GalleryItem? = null
+    private var ratingEditorOpen = false
+    private var displayedRatings = emptyMap<Uri, Int?>()
     private var controlsVisible = true
     private var preferRaw = false
     private var pageChanges: ViewPager2.OnPageChangeCallback? = null
@@ -60,7 +68,10 @@ class ImageViewerActivity : AppCompatActivity() {
             override fun handleOnBackPressed() = viewerMenu.close()
         }
         onBackPressedDispatcher.addCallback(this, dismissMenuOnBack)
-        viewerMenu.onShowingChanged = { dismissMenuOnBack.isEnabled = it }
+        viewerMenu.onShowingChanged = {
+            dismissMenuOnBack.isEnabled = it
+            showRatingControls()
+        }
         findViewById<View>(R.id.viewer_back).setOnClickListener {
             onBackPressedDispatcher.onBackPressed()
         }
@@ -73,13 +84,27 @@ class ImageViewerActivity : AppCompatActivity() {
             return
         }
 
+        ratingEditorOpen = savedInstanceState?.getBoolean(RATING_EDITOR_OPEN) ?: false
         showControls(savedInstanceState?.getBoolean(CONTROLS_VISIBLE, true) ?: true)
         preferRaw = savedInstanceState?.getBoolean(PREFER_RAW) ?: false
         val images = GalleryImages(applicationContext)
+        val ratings = GalleryRatings.get(applicationContext)
+        val session = ViewModelProvider(this)[ViewerSession::class.java]
+        bindRatingEditor(folder, ratings)
         scope.launch {
-            val items = try {
-                val filter = GalleryFilter.fromName(intent.getStringExtra(FILTER))
-                filter.applyTo(images.list(folder))
+            val items = session.items ?: try {
+                val selection = GallerySelection(
+                    GalleryFilter.fromName(intent.getStringExtra(FILTER)),
+                    RatingFilter.fromName(intent.getStringExtra(RATING_FILTER))
+                )
+                val media = images.list(folder)
+                val ratedMedia = try {
+                    ratings.applyTo(folder, media)
+                } catch (_: SQLiteException) {
+                    Toast.makeText(this@ImageViewerActivity, R.string.rating_load_failed, Toast.LENGTH_SHORT).show()
+                    media
+                }
+                selection.applyTo(ratedMedia, keepOpen = mediaUri).also { session.items = it }
             } catch (_: IOException) {
                 showMessage(R.string.gallery_folder_unavailable)
                 return@launch
@@ -142,6 +167,17 @@ class ImageViewerActivity : AppCompatActivity() {
                     showItem(items, position)
                 }
             }.also(pager::registerOnPageChangeCallback)
+            launch {
+                ratings.changes.collectLatest {
+                    val ratedItems = try {
+                        ratings.applyTo(folder, items)
+                    } catch (_: SQLiteException) {
+                        return@collectLatest
+                    }
+                    displayedRatings = ratedItems.associate { it.primary.uri to it.rating }
+                    showRatingControls()
+                }
+            }
         }
     }
 
@@ -151,11 +187,50 @@ class ImageViewerActivity : AppCompatActivity() {
         if (currentVersion?.uri != version.uri) viewerMenu.close()
         currentMedia = version.uri
         currentVersion = version
+        currentItem = item
+        showRatingControls()
         hqButton.isVisible = !item.primary.isVideo
         findViewById<View>(R.id.viewer_format).isVisible = item.rawAlternative != null
-        findViewById<TextView>(R.id.viewer_name).text = version.name
         findViewById<TextView>(R.id.viewer_position).text =
             getString(R.string.viewer_position, position + 1, items.size)
+    }
+
+    private fun bindRatingEditor(folder: Uri, ratings: GalleryRatings) {
+        findViewById<RatingBar>(R.id.viewer_stars).setOnRatingBarChangeListener { _, rating, fromUser ->
+            if (fromUser && rating >= 1) saveRating(folder, ratings, rating.toInt())
+        }
+        findViewById<View>(R.id.viewer_clear_rating).setOnClickListener {
+            saveRating(folder, ratings, null)
+        }
+    }
+
+    private fun saveRating(folder: Uri, ratings: GalleryRatings, stars: Int?) {
+        val item = currentItem ?: return
+        val save = ratings.set(folder, item, stars)
+        scope.launch {
+            try {
+                save.await()
+            } catch (_: SQLiteException) {
+                showRatingControls()
+                Toast.makeText(this@ImageViewerActivity, R.string.rating_save_failed, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun showRatingControls() {
+        val item = currentItem
+        val stars = item?.let { displayedRatings.getOrDefault(it.primary.uri, it.rating) }
+        val edit = item != null && controlsVisible && !viewerMenu.isShowing()
+        findViewById<View>(R.id.viewer_rating_editor).isVisible = edit && ratingEditorOpen
+        findViewById<RatingBar>(R.id.viewer_stars).rating = (stars ?: 0).toFloat()
+        findViewById<View>(R.id.viewer_clear_rating).isEnabled = stars != null
+        findViewById<TextView>(R.id.viewer_rating_badge).apply {
+            isVisible = !controlsVisible && stars != null
+            if (stars != null) {
+                text = getString(R.string.rating_badge, stars)
+                contentDescription = ratingDescription(context, stars)
+            }
+        }
     }
 
     private fun setHighQualityPosition(position: Int) {
@@ -183,11 +258,20 @@ class ImageViewerActivity : AppCompatActivity() {
 
     private fun openMenu() {
         val media = currentVersion ?: return
-        viewerMenu.open(ViewerAction.enabledFor(media)) { action -> runAction(action, media) }
+        val rating = ViewerMenuView.Option(
+            if (ratingEditorOpen) R.string.rating_hide_editor else R.string.rating_show_editor,
+            if (ratingEditorOpen) R.drawable.ic_rating_star_filled else R.drawable.ic_rating_star
+        ) {
+            ratingEditorOpen = !ratingEditorOpen
+            showRatingControls()
+        }
+        val handoffs = ViewerAction.enabledFor(media).map { action ->
+            ViewerMenuView.Option(action.label, action.icon) { runAction(action, media) }
+        }
+        viewerMenu.open(listOf(rating) + handoffs)
     }
 
     private fun runAction(action: ViewerAction, media: MediaDocument) {
-        viewerMenu.close()
         if (currentVersion?.uri != media.uri) return
         try {
             startActivity(action.intent(media))
@@ -209,6 +293,7 @@ class ImageViewerActivity : AppCompatActivity() {
             controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             controller.hide(systemBars)
         }
+        showRatingControls()
     }
 
     private fun showMessage(message: Int) {
@@ -235,6 +320,7 @@ class ImageViewerActivity : AppCompatActivity() {
         outState.putString(CURRENT_MEDIA, currentMedia?.toString())
         outState.putBoolean(CONTROLS_VISIBLE, controlsVisible)
         outState.putBoolean(PREFER_RAW, preferRaw)
+        outState.putBoolean(RATING_EDITOR_OPEN, ratingEditorOpen)
         outState.putBoolean(HIGH_QUALITY, highQualityPosition != RecyclerView.NO_POSITION)
         (pager.adapter as? ViewerAdapter)?.currentVideoState()?.let { video ->
             outState.putLong(VIDEO_POSITION, video.positionMs)
@@ -252,6 +338,8 @@ class ImageViewerActivity : AppCompatActivity() {
     companion object {
         private const val FOLDER = "destination_folder"
         private const val FILTER = "gallery_filter"
+        private const val RATING_FILTER = "rating_filter"
+        private const val RATING_EDITOR_OPEN = "rating_editor_open"
         private const val CURRENT_MEDIA = "current_photo"
         private const val CONTROLS_VISIBLE = "controls_visible"
         private const val PREFER_RAW = "prefer_raw"
@@ -259,10 +347,15 @@ class ImageViewerActivity : AppCompatActivity() {
         private const val VIDEO_POSITION = "video_position"
         private const val VIDEO_PLAYING = "video_play_when_ready"
 
-        internal fun intent(context: Context, folder: Uri, media: Uri, filter: GalleryFilter): Intent =
+        internal fun intent(context: Context, folder: Uri, media: Uri, selection: GallerySelection): Intent =
             Intent(context, ImageViewerActivity::class.java)
                 .putExtra(FOLDER, folder)
-                .putExtra(FILTER, filter.name)
+                .putExtra(FILTER, selection.media.name)
+                .putExtra(RATING_FILTER, selection.rating.name)
                 .setData(media)
     }
+}
+
+internal class ViewerSession : ViewModel() {
+    var items: List<GalleryItem>? = null
 }

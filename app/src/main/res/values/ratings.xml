@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item name="gallery_rating_filter" type="id" />
+    <dimen name="rating_filter_icon">18dp</dimen>
+    <string name="rating_filter">Rating</string>
+    <string name="rating_filter_selected">Rating: %1$s</string>
+    <string name="rating_unrated">Unrated</string>
+    <string name="rating_badge">★ %1$d</string>
+    <string name="rating_show_editor">Show rating</string>
+    <string name="rating_hide_editor">Hide rating</string>
+    <string name="rating_editor_description">Rating out of five stars</string>
+    <string name="rating_clear">Clear rating</string>
+    <string name="rating_save_failed">Couldn’t save the rating. Try again.</string>
+    <string name="rating_load_failed">Couldn’t load ratings.</string>
+    <string name="rating_no_matches">No items match these filters.</string>
+    <string name="gallery_rated_description">%1$s, %2$s</string>
+    <plurals name="rating_stars">
+        <item quantity="one">%d star</item>
+        <item quantity="other">%d stars</item>
+    </plurals>
+</resources>

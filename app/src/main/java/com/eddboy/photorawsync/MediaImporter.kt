@@ -9,8 +9,6 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.IOException
-import java.io.OutputStream
-import java.security.MessageDigest
 import java.util.Locale
 import java.util.UUID
 
@@ -101,7 +99,7 @@ internal class MediaImporter(private val context: Context) {
             progress = progress.copy(currentFile = file.name)
             onProgress(progress)
             try {
-                val digest = fingerprint(file)
+                val digest = fingerprintMedia(resolver, file)
                 if (recovered.remove(digest)) continue
                 val wasCleared = digest in clearedDigests
                 val alreadyImported = if (skipDeletedFiles && !wasCleared) {
@@ -144,7 +142,7 @@ internal class MediaImporter(private val context: Context) {
             if (document.mime == Document.MIME_TYPE_DIR) continue
             if (document.isTemporary) continue
             if (document.size != null && null !in sourceSizes && document.size !in sourceSizes) continue
-            digests.add(fingerprint(document))
+            digests.add(fingerprintMedia(resolver, document))
         }
         digests
     }
@@ -165,7 +163,7 @@ internal class MediaImporter(private val context: Context) {
 
         try {
             val copiedDigest = resolver.openOutputStream(staging, "wt")?.use { output ->
-                fingerprint(file, output)
+                fingerprintMedia(resolver, file, output)
             } ?: throw IOException("Could not open the temporary file")
             if (copiedDigest != digest) throw IOException("The source file changed while copying")
         } catch (e: IOException) {
@@ -224,26 +222,6 @@ internal class MediaImporter(private val context: Context) {
             if (candidate.lowercase(Locale.ROOT) !in existingNames) return candidate
             number++
         }
-    }
-
-    private suspend fun fingerprint(file: MediaDocument, output: OutputStream? = null): String {
-        val job = currentCoroutineContext()
-        val digest = MessageDigest.getInstance("SHA-256")
-        val buffer = ByteArray(256 * 1024)
-        var size = 0L
-        val input = resolver.openInputStream(file.uri) ?: throw IOException("Could not open source file")
-        input.use {
-            while (true) {
-                job.ensureActive()
-                val count = it.read(buffer)
-                if (count == -1) break
-                digest.update(buffer, 0, count)
-                output?.write(buffer, 0, count)
-                size += count
-            }
-        }
-        if (file.size != null && size != file.size) throw IOException("Could not read the entire source file")
-        return digest.digest().joinToString("") { "%02x".format(Locale.ROOT, it.toInt() and 0xff) }
     }
 
     private suspend fun scanMedia(tree: Uri, rootId: String, destination: Uri): List<MediaDocument> {

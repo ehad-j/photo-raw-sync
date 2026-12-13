@@ -2,7 +2,7 @@
 
 ## Project context
 
-PhotoRawSync is a single-module Android app that copies original photos and videos from a camera card or an approved source folder into a phone folder. Sync runs when the user taps **Sync**. The built-in **Gallery** tab shows photos and videos from the selected destination. Deletion currently happens in Android Files or another gallery app. In-app ratings are planned. See [README.md](README.md) for the user-facing workflow.
+PhotoRawSync is a single-module Android app that copies original photos and videos from a camera card or an approved source folder into a phone folder. Sync runs when the user taps **Sync**. The built-in **Gallery** tab shows photos and videos from the selected destination. Deletion currently happens in Android Files or another gallery app. Photos and videos can be rated from the viewer. See [README.md](README.md) for the user-facing workflow.
 
 The app uses Kotlin, Android Views and XML, AppCompat, Material 3, and coroutines. The module is `:app` and the package is `com.eddboy.photorawsync`. [app/build.gradle.kts](app/build.gradle.kts) defines Android 10 as the minimum (`minSdk 29`) and currently compiles against and targets SDK 37. Dependencies are in [gradle/libs.versions.toml](gradle/libs.versions.toml).
 
@@ -16,6 +16,7 @@ Production Kotlin files are under `app/src/main/java/com/eddboy/photorawsync/`.
 - `MediaImporter.kt` scans source trees, copies media, checks for duplicates, and recovers interrupted imports. `FolderDocuments.kt` holds shared Storage Access Framework queries and media filtering.
 - `GalleryFragment.kt` binds the width-adaptive grid, square tiles, and format labels. `GalleryItem.kt` defines grid items and how JPEG and RAW versions share a tile and a viewer page.
 - `GalleryImages.kt` lists destination media and decodes thumbnails and viewer images off the main thread. `RafPreview.kt` validates and reads the embedded JPEG byte range from a seekable RAF.
+- `GalleryRatings.kt` loads and saves app-local ratings through `GalleryRatingStore.kt`. `RatingFilter.kt` combines type and rating filters for Gallery and the viewer.
 - `ImageViewerActivity.kt` controls the shared media viewer. `ViewerAdapter.kt` binds photo and video pages. `ViewerAction.kt` defines the three-dot button's menu, and `ViewerMenuView.kt` renders it. `ZoomablePhotoView.kt` handles zoom, pan, and the handoff to the pager at the edge of an image.
 - `ViewerVideoPage.kt` plays destination video URIs with Media3. Only the selected, attached video page starts a player. Leaving that page or stopping the activity releases playback resources.
 - `ImportHistory.kt` manages the SQLite copy journal in `import_history.db`.
@@ -52,14 +53,14 @@ Run the Gradle wrapper from the project root. Use `.\gradlew.bat` on Windows. Th
 ```
 
 - `CameraCardsTest` covers mounted-card filtering, initial picker location, and reuse of a persisted approval.
-- `MediaImporterTest` covers deletion tracking, restoring missing media, duplicate and filename handling, migration of the import journal, Gallery file filtering, and JPEG/RAW pairing. It runs on the host with Robolectric at API 29.
+- `MediaImporterTest` covers deletion tracking, restoring missing media, duplicate and filename handling, migration of the import journal, Gallery file filtering, JPEG/RAW pairing, rating persistence across renames, and combined filters. It runs on the host with Robolectric at API 29.
 - `RafPreviewTest` covers reading the embedded JPEG range from a large RAF and rejecting invalid ranges.
 - Check the Gallery and viewer at Fold cover and inner widths with real camera files. Real camera files exposed black padding in provider thumbnails during testing. Exercise paired and standalone files, mixed photo and video paging, fullscreen paging, and HQ reset between pages.
 - Check video visibility and playback separately. The Fold emulator rejected a 3840 × 2880 10-bit HEVC clip at decode time, so use a compatible H.264 sample to verify playback controls there.
 - A virtual SD card can exercise detection, the Android picker, and saved grants on an emulator. Use a physical phone and reader to verify hardware compatibility.
 
-## Planned culling features
+## Media ratings
 
-Star ratings are planned. Use a stable photo identity so that renaming a file preserves its rating.
+Ratings are stored per destination in `media_ratings.db`. A JPEG/RAW pair shares a rating. The app records content digests for rated documents in the background to recover unambiguous renames. The viewer keeps its swipe list stable during edits and across configuration changes, while Gallery uses the current ratings to apply filters.
 
 Rendering RAW sensor data at full resolution is deferred. RAF HQ currently displays the camera-rendered embedded JPEG, including its Film Simulation. LibRaw is a candidate for sensor decoding. A future implementation should verify camera and compression coverage, render time, and peak memory on a physical device.

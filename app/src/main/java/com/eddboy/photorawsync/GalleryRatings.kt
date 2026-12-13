@@ -1,0 +1,129 @@
+package com.eddboy.photorawsync
+
+import android.content.Context
+import android.database.sqlite.SQLiteException
+import android.net.Uri
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.io.IOException
+
+internal class GalleryRatings(context: Context) {
+    private val resolver = context.contentResolver
+    private val database = GalleryRatingStore(context)
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val disk = Dispatchers.IO.limitedParallelism(1)
+    private val scope = CoroutineScope(SupervisorJob() + disk)
+    private val hashing = Mutex()
+    private val revision = MutableStateFlow(0L)
+    val changes = revision.asStateFlow()
+
+    suspend fun applyTo(folder: Uri, items: List<GalleryItem>): List<GalleryItem> = withContext(disk) {
+        val recordsByUri = database.read(folder).groupBy(RatedDocument::uri)
+        items.map { item ->
+            val stars = item.files.mapNotNull { file ->
+                recordsByUri[file.uri.toString()]?.firstOrNull { it.matches(file) }
+            }.maxByOrNull(RatedDocument::ratingId)?.stars
+            if (item.rating == stars) item else item.copy(rating = stars)
+        }
+    }
+
+    fun set(folder: Uri, item: GalleryItem, stars: Int?): Deferred<Unit> = scope.async {
+        val saved = database.set(folder, item.files, stars)
+        revision.update { it + 1 }
+        if (saved.any { it.digest == null }) {
+            scope.launch(Dispatchers.IO) {
+                try {
+                    hashing.withLock {
+                        val current = withContext(disk) { database.read(folder) }
+                        for (file in item.files) {
+                            val record = current.firstOrNull { it.matches(file) }
+                            if (record != null && record.digest == null) rememberDigest(folder, record, file)
+                        }
+                    }
+                } catch (_: SQLiteException) {
+                    // The rating is saved. Indexing can retry when this folder opens again.
+                }
+            }
+        }
+    }
+
+    /** Reconcile only rated files and unmatched candidates with a matching byte count. */
+    suspend fun reconcile(folder: Uri, items: List<GalleryItem>) = withContext(Dispatchers.IO) {
+        hashing.withLock {
+            val files = items.flatMap(GalleryItem::files)
+            val byUri = files.associateBy { it.uri.toString() }
+            val records = withContext(disk) { database.read(folder) }
+            val (present, missing) = records.partition { record -> byUri[record.uri]?.let(record::matches) == true }
+            val known = present.mapTo(mutableSetOf(), RatedDocument::uri)
+            val candidatesBySize = files.filter { it.uri.toString() !in known }.groupBy(MediaDocument::size)
+            val renamed = missing.filter { it.digest != null }.groupBy(RatedDocument::size).flatMap { (size, old) ->
+                val candidates = candidatesBySize[size].orEmpty().groupBy { fingerprint(it) }
+                old.groupBy(RatedDocument::digest).mapNotNull { (digest, originals) ->
+                    val candidate = candidates[digest]?.singleOrNull() ?: return@mapNotNull null
+                    val record = originals.singleOrNull() ?: return@mapNotNull null
+                    record to candidate
+                }
+            }
+            if (renamed.isNotEmpty()) {
+                withContext(disk) {
+                    if (database.attach(folder, renamed, renamed = true)) revision.update { it + 1 }
+                }
+            }
+
+            val current = withContext(disk) { database.read(folder) }
+            val currentByUri = current.groupBy(RatedDocument::uri)
+            val partners = items.mapNotNull { item ->
+                val pair = item.rawAlternative ?: return@mapNotNull null
+                val jpegRating = currentByUri[item.primary.uri.toString()]?.firstOrNull { it.matches(item.primary) }
+                val rawRating = currentByUri[pair.uri.toString()]?.firstOrNull { it.matches(pair) }
+                when {
+                    jpegRating != null && rawRating == null -> jpegRating to pair
+                    rawRating != null && jpegRating == null -> rawRating to item.primary
+                    else -> null
+                }
+            }
+            if (partners.isNotEmpty()) {
+                withContext(disk) {
+                    if (database.attach(folder, partners, renamed = false)) revision.update { it + 1 }
+                }
+            }
+            val needsDigest = withContext(disk) { database.read(folder) }.filter { it.digest == null }
+            for (record in needsDigest) {
+                val file = byUri[record.uri]?.takeIf(record::matches) ?: continue
+                rememberDigest(folder, record, file)
+            }
+        }
+    }
+
+    private suspend fun rememberDigest(folder: Uri, record: RatedDocument, file: MediaDocument) {
+        val digest = fingerprint(file) ?: return
+        withContext(disk) { database.rememberDigest(folder, record, digest) }
+    }
+
+    private suspend fun fingerprint(file: MediaDocument): String? = try {
+        fingerprintMedia(resolver, file)
+    } catch (_: IOException) {
+        null
+    } catch (_: SecurityException) {
+        null
+    }
+
+    companion object {
+        @Volatile private var instance: GalleryRatings? = null
+
+        fun get(context: Context): GalleryRatings = instance ?: synchronized(this) {
+            instance ?: GalleryRatings(context.applicationContext).also { instance = it }
+        }
+    }
+}

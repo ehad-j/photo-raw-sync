@@ -29,6 +29,22 @@
         app:tint="@android:color/white" />
 
     <TextView
+        android:id="@+id/gallery_rating_badge"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|start"
+        android:layout_margin="6dp"
+        android:background="@drawable/gallery_format_background"
+        android:importantForAccessibility="no"
+        android:includeFontPadding="false"
+        android:paddingHorizontal="6dp"
+        android:paddingVertical="3dp"
+        android:textColor="@android:color/white"
+        android:textSize="11sp"
+        android:textStyle="bold"
+        android:visibility="gone" />
+
+    <TextView
         android:id="@+id/gallery_format"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"

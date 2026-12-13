@@ -5,8 +5,12 @@ import java.util.Locale
 
 internal data class GalleryItem(
     val primary: MediaDocument,
-    val rawAlternative: MediaDocument? = null
+    val rawAlternative: MediaDocument? = null,
+    val rating: Int? = null
 ) {
+    val files: List<MediaDocument>
+        get() = listOfNotNull(primary, rawAlternative)
+
     val modified: Long
         get() = maxOf(primary.modified, rawAlternative?.modified ?: primary.modified)
 

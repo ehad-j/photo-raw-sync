@@ -7,12 +7,14 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.TextView
+import androidx.annotation.DrawableRes
+import androidx.annotation.StringRes
 import androidx.appcompat.widget.AppCompatImageView
 import androidx.core.view.isVisible
 import androidx.recyclerview.widget.RecyclerView
 
 /**
- * The dropdown the viewer's three-dot button opens, with one row per [ViewerAction], hung
+ * The dropdown the viewer's three-dot button opens, with one row per [Option], hung
  * from the trailing corner of the media area over a scrim dark enough to keep the
  * open photo or video legible. The panel is measured against the free space, so long labels
  * ellipsize and more options than fit on screen scroll (RecyclerView's own drag handling)
@@ -22,6 +24,12 @@ class ViewerMenuView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null
 ) : FrameLayout(context, attrs) {
+    internal class Option(
+        @get:StringRes val label: Int,
+        @get:DrawableRes val icon: Int,
+        val onSelect: () -> Unit
+    )
+
     internal var onShowingChanged: (Boolean) -> Unit = {}
 
     init {
@@ -30,15 +38,15 @@ class ViewerMenuView @JvmOverloads constructor(
         setOnClickListener { close() }
     }
 
-    /**
-     * Shows the available [ViewerAction] entries and calls [onSelect] for the row the user taps.
-     */
-    internal fun open(actions: List<ViewerAction>, onSelect: (ViewerAction) -> Unit) {
-        if (actions.isEmpty()) return
+    internal fun open(options: List<Option>) {
+        if (options.isEmpty()) return
         // The list only exists once the layout has finished inflating, so it is looked up here
         // rather than from the constructor.
         val list = requireViewById<RecyclerView>(R.id.viewer_menu_list)
-        list.adapter = MenuRows(actions, onSelect)
+        list.adapter = MenuRows(options) { option ->
+            close()
+            option.onSelect()
+        }
         isVisible = true
         onShowingChanged(true)
         requestLayout()
@@ -54,19 +62,19 @@ class ViewerMenuView @JvmOverloads constructor(
     internal fun isShowing(): Boolean = isVisible
 
     private class MenuRows(
-        private val actions: List<ViewerAction>,
-        private val onSelect: (ViewerAction) -> Unit
+        private val options: List<Option>,
+        private val onSelect: (Option) -> Unit
     ) : RecyclerView.Adapter<Row>() {
-        override fun getItemCount(): Int = actions.size
+        override fun getItemCount(): Int = options.size
 
         override fun onCreateViewHolder(parent: ViewGroup, index: Int): Row =
             Row(LayoutInflater.from(parent.context).inflate(R.layout.item_viewer_menu, parent, false))
 
         override fun onBindViewHolder(holder: Row, position: Int) {
-            val action = actions[position]
-            holder.icon.setImageResource(action.icon)
-            holder.label.setText(action.label)
-            holder.itemView.setOnClickListener { onSelect(action) }
+            val option = options[position]
+            holder.icon.setImageResource(option.icon)
+            holder.label.setText(option.label)
+            holder.itemView.setOnClickListener { onSelect(option) }
         }
     }
 

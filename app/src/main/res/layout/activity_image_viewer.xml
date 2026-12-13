@@ -54,29 +54,17 @@
                 android:text="@string/viewer_raw" />
         </com.google.android.material.button.MaterialButtonToggleGroup>
 
-        <LinearLayout
+        <TextView
+            android:id="@+id/viewer_position"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_marginHorizontal="8dp"
             android:layout_weight="1"
-            android:orientation="vertical">
-
-            <TextView
-                android:id="@+id/viewer_name"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:ellipsize="end"
-                android:maxLines="1"
-                android:textAppearance="?attr/textAppearanceTitleMedium"
-                android:textColor="?attr/colorOnSurface" />
-
-            <TextView
-                android:id="@+id/viewer_position"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:textAppearance="?attr/textAppearanceBodySmall"
-                android:textColor="?attr/colorOnSurfaceVariant" />
-        </LinearLayout>
+            android:ellipsize="end"
+            android:gravity="center"
+            android:maxLines="1"
+            android:textAppearance="?attr/textAppearanceBodySmall"
+            android:textColor="?attr/colorOnSurfaceVariant" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/viewer_hq"
@@ -136,6 +124,21 @@
             android:textColor="?attr/colorOnSurfaceVariant"
             android:visibility="gone" />
 
+        <TextView
+            android:id="@+id/viewer_rating_badge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top|start"
+            android:layout_margin="12dp"
+            android:background="@drawable/gallery_format_background"
+            android:includeFontPadding="false"
+            android:paddingHorizontal="8dp"
+            android:paddingVertical="4dp"
+            android:textColor="@android:color/white"
+            android:textSize="14sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+
         <!-- The dropdown the three-dot button opens, hung under it at the trailing corner of the
              media area. The scrim keeps the panel legible over a bright photo, and the panel
              never outgrows the area: long labels ellipsize and extra options scroll. -->
@@ -167,4 +170,30 @@
             </com.google.android.material.card.MaterialCardView>
         </com.eddboy.photorawsync.ViewerMenuView>
     </FrameLayout>
+
+    <LinearLayout
+        android:id="@+id/viewer_rating_editor"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_horizontal"
+        android:orientation="vertical"
+        android:paddingTop="4dp"
+        android:visibility="gone">
+
+        <androidx.appcompat.widget.AppCompatRatingBar
+            android:id="@+id/viewer_stars"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:contentDescription="@string/rating_editor_description"
+            android:numStars="5"
+            android:saveEnabled="false"
+            android:stepSize="1" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/viewer_clear_rating"
+            style="@style/Widget.Material3.Button.TextButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/rating_clear" />
+    </LinearLayout>
 </LinearLayout>

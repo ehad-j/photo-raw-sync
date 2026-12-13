@@ -1,9 +1,11 @@
 package com.eddboy.photorawsync
 
 import android.content.Context
+import android.database.sqlite.SQLiteException
 import android.os.Bundle
 import android.util.AttributeSet
 import android.view.LayoutInflater
+import android.view.Menu
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
@@ -11,6 +13,7 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.appcompat.widget.PopupMenu
 import androidx.core.view.isVisible
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.ViewModelProvider
@@ -24,6 +27,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -38,11 +42,14 @@ class GalleryFragment : Fragment(R.layout.screen_gallery) {
     private var adapter: ThumbnailAdapter? = null
     private var listedFolder: SelectedFolder? = null
     private var loadedItems: List<GalleryItem>? = null
-    private var activeFilter = GalleryFilter.ALL
+    private var selection = GallerySelection()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        activeFilter = GalleryFilter.fromName(savedInstanceState?.getString(SELECTED_FILTER))
+        selection = GallerySelection(
+            GalleryFilter.fromName(savedInstanceState?.getString(SELECTED_FILTER)),
+            RatingFilter.fromName(savedInstanceState?.getString(SELECTED_RATING_FILTER))
+        )
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
@@ -53,7 +60,7 @@ class GalleryFragment : Fragment(R.layout.screen_gallery) {
         val layout = GridLayoutManager(requireContext(), 1)
         val thumbnails = ThumbnailAdapter(scope, galleryImages) { item ->
             listedFolder?.let { folder ->
-                startActivity(ImageViewerActivity.intent(host, folder.uri, item.primary.uri, activeFilter))
+                startActivity(ImageViewerActivity.intent(host, folder.uri, item.primary.uri, selection))
             }
         }
         viewScope = scope
@@ -78,27 +85,65 @@ class GalleryFragment : Fragment(R.layout.screen_gallery) {
         val buttons = GalleryFilter.entries.associateWith { filter ->
             (layoutInflater.inflate(R.layout.item_gallery_filter, row, false) as MaterialButton).apply {
                 setText(filter.label)
-                isChecked = filter == activeFilter
+                isChecked = filter == selection.media
                 row.addView(this)
             }
         }
 
         buttons.forEach { (filter, button) ->
             button.setOnClickListener {
-                if (filter != activeFilter) {
-                    buttons.getValue(activeFilter).isChecked = false
-                    activeFilter = filter
+                if (filter != selection.media) {
+                    buttons.getValue(selection.media).isChecked = false
+                    selection = selection.copy(media = filter)
                     button.isChecked = true
                     renderItems()
                     grid.scrollToPosition(0)
                 }
             }
         }
+        bindRatingFilter(row, grid)
+    }
+
+    private fun bindRatingFilter(row: LinearLayout, grid: RecyclerView) {
+        val button = layoutInflater.inflate(R.layout.item_gallery_filter, row, false) as MaterialButton
+        button.id = R.id.gallery_rating_filter
+        button.setIconResource(R.drawable.ic_rating_star)
+        button.iconSize = resources.getDimensionPixelSize(R.dimen.rating_filter_icon)
+        fun updateButton() {
+            button.isChecked = selection.rating != RatingFilter.ALL
+            button.text = if (selection.rating == RatingFilter.ALL) {
+                getText(R.string.rating_filter)
+            } else {
+                getString(R.string.rating_filter_selected, selection.rating.label(button.context))
+            }
+        }
+        updateButton()
+        button.setOnClickListener {
+            val popup = PopupMenu(button.context, button)
+            for (filter in RatingFilter.entries) {
+                popup.menu.add(Menu.NONE, filter.ordinal, filter.ordinal, filter.label(button.context))
+                    .isChecked = filter == selection.rating
+            }
+            popup.menu.setGroupCheckable(Menu.NONE, true, true)
+            popup.setOnMenuItemClickListener { item ->
+                val filter = RatingFilter.entries[item.itemId]
+                if (filter != selection.rating) {
+                    selection = selection.copy(rating = filter)
+                    updateButton()
+                    renderItems()
+                    grid.scrollToPosition(0)
+                }
+                true
+            }
+            popup.show()
+        }
+        row.addView(button)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        outState.putString(SELECTED_FILTER, activeFilter.name)
+        outState.putString(SELECTED_FILTER, selection.media.name)
+        outState.putString(SELECTED_RATING_FILTER, selection.rating.name)
     }
 
     override fun onResume() {
@@ -153,17 +198,47 @@ class GalleryFragment : Fragment(R.layout.screen_gallery) {
             null
         }
 
-        listedFolder = folder.takeIf { items != null }
-        loadedItems = items
-        renderItems()
-        if (items == null) showStatus(R.string.gallery_folder_unavailable, offerPicker = true)
+        if (items == null) {
+            listedFolder = null
+            loadedItems = null
+            renderItems()
+            showStatus(R.string.gallery_folder_unavailable)
+            return
+        }
+
+        listedFolder = folder
+        val ratings = GalleryRatings.get(requireContext())
+        coroutineScope {
+            launch {
+                try {
+                    ratings.reconcile(folder.uri, items)
+                } catch (_: SQLiteException) {
+                    // Known ratings can still display when rename recovery fails.
+                }
+            }
+            ratings.changes.collectLatest {
+                loadedItems = try {
+                    ratings.applyTo(folder.uri, items)
+                } catch (_: SQLiteException) {
+                    items
+                }
+                renderItems()
+            }
+        }
     }
 
     private fun renderItems() {
-        val items = loadedItems?.let(activeFilter::applyTo)
+        val items = loadedItems?.let { selection.applyTo(it) }
         requireNotNull(adapter).submitList(items.orEmpty())
         requireView().requireViewById<RecyclerView>(R.id.gallery_grid).isVisible = !items.isNullOrEmpty()
-        if (items != null) showStatus(if (items.isEmpty()) activeFilter.emptyMessage else null)
+        if (items != null) {
+            val emptyMessage = if (selection.rating == RatingFilter.ALL) {
+                selection.media.emptyMessage
+            } else {
+                R.string.rating_no_matches
+            }
+            showStatus(if (items.isEmpty()) emptyMessage else null)
+        }
     }
 
     private fun showStatus(message: Int? = null, loading: Boolean = false, offerPicker: Boolean = false) {
@@ -179,6 +254,7 @@ class GalleryFragment : Fragment(R.layout.screen_gallery) {
 
     companion object {
         private const val SELECTED_FILTER = "selected_gallery_filter"
+        private const val SELECTED_RATING_FILTER = "selected_rating_filter"
     }
 }
 
@@ -207,16 +283,9 @@ private class ThumbnailAdapter(
     override fun onBindViewHolder(holder: Tile, position: Int) {
         val photo = getItem(position)
         holder.load?.cancel()
-        val context = holder.itemView.context
-        val format = formatLabel(context, photo)
-        holder.format.text = format
+        holder.format.text = formatLabel(holder.itemView.context, photo)
         holder.play.isVisible = photo.primary.isVideo
-        val description = if (photo.primary.isVideo) {
-            R.string.gallery_video_description
-        } else {
-            R.string.gallery_thumbnail_description
-        }
-        holder.itemView.contentDescription = context.getString(description, photo.primary.name, format)
+        bindRating(holder, photo)
         holder.image.scaleType = ImageView.ScaleType.CENTER
         holder.image.setImageResource(R.drawable.ic_photo_placeholder)
         holder.itemView.setOnClickListener { open(photo) }
@@ -224,6 +293,30 @@ private class ThumbnailAdapter(
             val bitmap = images.thumbnail(photo.primary) ?: return@launch
             holder.image.scaleType = ImageView.ScaleType.CENTER_CROP
             holder.image.setImageBitmap(bitmap)
+        }
+    }
+
+    override fun onBindViewHolder(holder: Tile, position: Int, payloads: MutableList<Any>) {
+        if (payloads.isNotEmpty() && payloads.all { it == RatingChanged }) {
+            bindRating(holder, getItem(position))
+        } else {
+            super.onBindViewHolder(holder, position, payloads)
+        }
+    }
+
+    private fun bindRating(holder: Tile, photo: GalleryItem) {
+        val context = holder.itemView.context
+        val description = if (photo.primary.isVideo) {
+            R.string.gallery_video_description
+        } else {
+            R.string.gallery_thumbnail_description
+        }
+        val mediaDescription = context.getString(description, photo.primary.name, holder.format.text)
+        val stars = photo.rating
+        holder.rating.isVisible = stars != null
+        if (stars != null) holder.rating.text = context.getString(R.string.rating_badge, stars)
+        holder.itemView.contentDescription = if (stars == null) mediaDescription else {
+            context.getString(R.string.gallery_rated_description, mediaDescription, ratingDescription(context, stars))
         }
     }
 
@@ -249,8 +342,11 @@ private class ThumbnailAdapter(
         val image: ImageView = view.requireViewById(R.id.gallery_thumbnail)
         val play: View = view.requireViewById(R.id.gallery_video_play)
         val format: TextView = view.requireViewById(R.id.gallery_format)
+        val rating: TextView = view.requireViewById(R.id.gallery_rating_badge)
         var load: Job? = null
     }
+
+    private data object RatingChanged
 
     private object ItemDiff : DiffUtil.ItemCallback<GalleryItem>() {
         override fun areItemsTheSame(oldItem: GalleryItem, newItem: GalleryItem): Boolean =
@@ -258,5 +354,8 @@ private class ThumbnailAdapter(
 
         override fun areContentsTheSame(oldItem: GalleryItem, newItem: GalleryItem): Boolean =
             oldItem == newItem
+
+        override fun getChangePayload(oldItem: GalleryItem, newItem: GalleryItem): Any? =
+            RatingChanged.takeIf { oldItem.copy(rating = newItem.rating) == newItem }
     }
 }
