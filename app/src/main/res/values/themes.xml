@@ -1,17 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="Theme.PhotoRawSync" parent="Theme.Material3.Dark.NoActionBar">
         <item name="colorPrimary">@color/sync_primary</item>
         <item name="colorOnPrimary">@color/sync_on_primary</item>
+        <item name="colorPrimaryContainer">@color/sync_primary_container</item>
+        <item name="colorOnPrimaryContainer">@color/sync_on_primary_container</item>
+        <item name="colorSecondary">@color/sync_primary</item>
+        <item name="colorOnSecondary">@color/sync_on_primary</item>
+        <item name="colorSecondaryContainer">@color/sync_primary_container</item>
+        <item name="colorOnSecondaryContainer">@color/sync_on_primary_container</item>
         <item name="colorSurface">@color/sync_surface</item>
+        <item name="colorSurfaceVariant">@color/sync_raised</item>
         <item name="colorOnSurface">@color/sync_on_surface</item>
         <item name="colorOnSurfaceVariant">@color/sync_on_surface_variant</item>
         <item name="colorOutline">@color/sync_outline</item>
+        <item name="colorOutlineVariant">@color/sync_outline_subtle</item>
+        <item name="colorError">@color/sync_error</item>
+        <item name="colorOnError">@color/sync_on_error</item>
+        <item name="colorErrorContainer">@color/sync_error_container</item>
+        <item name="colorOnErrorContainer">@color/sync_on_error_container</item>
         <item name="android:windowBackground">?attr/colorSurface</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:windowLightNavigationBar">false</item>
     </style>
+
     <style name="Theme.PhotoRawSync.Viewer" parent="Theme.PhotoRawSync">
         <item name="android:windowBackground">@android:color/black</item>
     </style>

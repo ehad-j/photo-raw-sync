@@ -1,10 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <dimen name="app_header_height">64dp</dimen>
     <dimen name="sync_screen_gutter">32dp</dimen>
-    <dimen name="sync_screen_top_padding">52dp</dimen>
-    <dimen name="sync_folder_pair_top_margin">28dp</dimen>
+    <dimen name="sync_screen_top_padding">22dp</dimen>
+    <dimen name="sync_folder_pair_top_margin">24dp</dimen>
     <dimen name="sync_settings_dialog_width">464dp</dimen>
     <dimen name="gallery_column_width">144dp</dimen>
+    <dimen name="gallery_grid_gutter">28dp</dimen>
 
     <style name="Widget.PhotoRawSync.FolderPair" parent="">
         <item name="android:baselineAligned">false</item>
@@ -19,9 +21,5 @@
 
     <style name="Widget.PhotoRawSync.DestinationCard" parent="Widget.PhotoRawSync.FolderCard">
         <item name="android:layout_marginStart">16dp</item>
-    </style>
-
-    <style name="Widget.PhotoRawSync.SyncActions" parent="">
-        <item name="android:layout_width">360dp</item>
     </style>
 </resources>

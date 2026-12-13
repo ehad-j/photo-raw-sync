@@ -13,6 +13,8 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
+import androidx.constraintlayout.widget.ConstraintLayout
+import androidx.constraintlayout.widget.ConstraintSet
 import androidx.core.content.IntentCompat
 import androidx.core.net.toUri
 import androidx.core.view.ViewCompat
@@ -20,6 +22,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.isVisible
+import androidx.core.view.updateLayoutParams
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -206,11 +209,21 @@ class ImageViewerActivity : AppCompatActivity() {
             viewerMenu.close()
             infoSheet?.dismiss()
         }
+        val isVideo = item.primary.isVideo
+        if (isVideo != (currentItem?.primary?.isVideo == true)) {
+            findViewById<View>(R.id.viewer_media).updateLayoutParams<ConstraintLayout.LayoutParams> {
+                topToTop = if (isVideo) ConstraintSet.UNSET else ConstraintSet.PARENT_ID
+                topToBottom = if (isVideo) R.id.viewer_controls else ConstraintSet.UNSET
+            }
+            findViewById<View>(R.id.viewer_controls).setBackgroundResource(
+                if (isVideo) R.color.viewer_chrome else R.color.viewer_photo_toolbar
+            )
+        }
         currentMedia = version.uri
         currentVersion = version
         currentItem = item
         showRatingControls()
-        hqButton.isVisible = !item.primary.isVideo
+        hqButton.isVisible = !isVideo
         findViewById<View>(R.id.viewer_format).isVisible = item.rawAlternative != null
     }
 

@@ -31,6 +31,57 @@ class MediaImporterTest {
     val files = TemporaryFolder()
 
     @Test
+    fun progressIsWeightedBySizeAndReaches100AfterPublishing() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val card = files.newFolder("card")
+        val phone = files.newFolder("phone")
+        card.resolve("photo.JPG").writeBytes(ByteArray(1024 * 1024))
+        card.resolve("clip.MP4").writeBytes(ByteArray(3 * 1024 * 1024))
+        registerTestDocuments(context)
+        val source = DocumentsContract.buildTreeDocumentUri(AUTHORITY, "card")
+        val destination = DocumentsContract.buildTreeDocumentUri(AUTHORITY, "phone")
+        val importer = MediaImporter(context)
+        val updates = mutableListOf<ImportProgress>()
+
+        val result = importer.sync(source, destination) { updates.add(it) }
+
+        assertEquals(0, updates.first().percent)
+        assertTrue(updates.zipWithNext().all { (previous, next) -> next.percent >= previous.percent })
+        assertTrue(updates.all { it.percent < 100 })
+        val videoProgress = updates.filter { it.copying && it.currentFile == "clip.MP4" }
+        assertTrue(videoProgress.size > 2)
+        // The video is three quarters of the bytes, with the last percent reserved for publication.
+        assertTrue(videoProgress.last().percent - videoProgress.first().percent in 74..75)
+        assertEquals(3L * 1024 * 1024, phone.resolve("clip.MP4").length())
+        assertEquals(2, result.copied)
+        assertEquals(100, result.percent)
+        assertFalse(result.copying)
+
+        updates.clear()
+        val repeat = importer.sync(source, destination) { updates.add(it) }
+        assertFalse(updates.any { it.copying })
+        assertEquals(2, repeat.skipped)
+        assertEquals(100, repeat.percent)
+    }
+
+    @Test
+    fun copyProgressAdvancesWhenTheProviderOmitsFileSizes() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        files.newFolder("card").resolve("clip.MP4").writeBytes(ByteArray(768 * 1024))
+        val phone = files.newFolder("phone")
+        registerTestDocuments(context, omitSizes = true)
+        val source = DocumentsContract.buildTreeDocumentUri(AUTHORITY, "card")
+        val destination = DocumentsContract.buildTreeDocumentUri(AUTHORITY, "phone")
+        val updates = mutableListOf<ImportProgress>()
+
+        val result = MediaImporter(context).sync(source, destination) { updates.add(it) }
+
+        assertTrue(updates.any { it.copying && it.percent in 1..98 })
+        assertEquals(768L * 1024, phone.resolve("clip.MP4").length())
+        assertEquals(100, result.percent)
+    }
+
+    @Test
     fun deletedImportStaysDeletedWhenNewFilesAreSynced() = runBlocking {
         val context = RuntimeEnvironment.getApplication()
         val card = files.newFolder("card")
@@ -610,10 +661,11 @@ class MediaImporterTest {
 
     private fun registerTestDocuments(
         context: Context,
+        omitSizes: Boolean = false,
         rejectDelete: (File) -> Boolean = { false },
         rejectMove: (File, File) -> Boolean = { _, _ -> false }
     ) {
-        val provider = TestDocuments(files.root, rejectDelete, rejectMove)
+        val provider = TestDocuments(files.root, rejectDelete, rejectMove, omitSizes)
         provider.attachInfo(context, ProviderInfo().apply {
             authority = AUTHORITY
             packageName = context.packageName
@@ -628,7 +680,8 @@ class MediaImporterTest {
     private class TestDocuments(
         private val root: File,
         private val rejectDelete: (File) -> Boolean,
-        private val rejectMove: (File, File) -> Boolean
+        private val rejectMove: (File, File) -> Boolean,
+        private val omitSizes: Boolean
     ) : DocumentsProvider() {
         override fun onCreate(): Boolean = true
 
@@ -695,7 +748,7 @@ class MediaImporterTest {
                             Document.COLUMN_DOCUMENT_ID -> id(file)
                             Document.COLUMN_DISPLAY_NAME -> file.name
                             Document.COLUMN_MIME_TYPE -> if (file.isDirectory) Document.MIME_TYPE_DIR else "application/octet-stream"
-                            Document.COLUMN_SIZE -> file.length()
+                            Document.COLUMN_SIZE -> if (omitSizes) null else file.length()
                             Document.COLUMN_LAST_MODIFIED -> file.lastModified()
                             Document.COLUMN_FLAGS -> if (file.isDirectory) {
                                 Document.FLAG_DIR_SUPPORTS_CREATE

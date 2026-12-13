@@ -1,95 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:id="@+id/viewer_root"
     android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    android:orientation="vertical">
-
-    <LinearLayout
-        android:id="@+id/viewer_controls"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:paddingHorizontal="8dp">
-
-        <androidx.appcompat.widget.AppCompatImageButton
-            android:id="@+id/viewer_back"
-            android:layout_width="48dp"
-            android:layout_height="48dp"
-            android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="@string/viewer_back"
-            android:scaleType="center"
-            app:srcCompat="@drawable/ic_back"
-            app:tint="?attr/colorOnSurface" />
-
-        <com.google.android.material.button.MaterialButtonToggleGroup
-            android:id="@+id/viewer_format"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="4dp"
-            android:visibility="gone"
-            app:selectionRequired="true"
-            app:singleSelection="true">
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/viewer_jpeg"
-                style="@style/Widget.Material3.Button.OutlinedButton"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:minWidth="56dp"
-                android:paddingHorizontal="12dp"
-                android:saveEnabled="false"
-                android:text="@string/viewer_jpeg" />
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/viewer_raw"
-                style="@style/Widget.Material3.Button.OutlinedButton"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:minWidth="56dp"
-                android:paddingHorizontal="12dp"
-                android:saveEnabled="false"
-                android:text="@string/viewer_raw" />
-        </com.google.android.material.button.MaterialButtonToggleGroup>
-
-        <Space
-            android:layout_width="0dp"
-            android:layout_height="0dp"
-            android:layout_weight="1" />
-
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/viewer_hq"
-            style="@style/Widget.Material3.Button.OutlinedButton"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:checkable="true"
-            android:contentDescription="@string/viewer_hq_description"
-            android:enabled="false"
-            android:minWidth="48dp"
-            android:paddingHorizontal="12dp"
-            android:saveEnabled="false"
-            android:text="@string/viewer_hq"
-            android:textColor="@color/viewer_hq_text"
-            app:backgroundTint="@color/viewer_hq_background" />
-
-        <androidx.appcompat.widget.AppCompatImageButton
-            android:id="@+id/viewer_more"
-            android:layout_width="48dp"
-            android:layout_height="48dp"
-            android:layout_marginStart="4dp"
-            android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="@string/viewer_more_options"
-            android:scaleType="center"
-            app:srcCompat="@drawable/ic_more_vertical"
-            app:tint="?attr/colorOnSurface" />
-    </LinearLayout>
+    android:layout_height="match_parent">
 
     <FrameLayout
-        android:layout_width="match_parent"
+        android:id="@+id/viewer_media"
+        android:layout_width="0dp"
         android:layout_height="0dp"
-        android:layout_weight="1">
+        app:layout_constraintBottom_toTopOf="@+id/viewer_rating_editor"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent">
 
         <androidx.viewpager2.widget.ViewPager2
             android:id="@+id/viewer_pager"
@@ -131,47 +54,141 @@
             android:textSize="14sp"
             android:textStyle="bold"
             android:visibility="gone" />
-
-        <!-- The dropdown the three-dot button opens, hung under it at the trailing corner of the
-             media area. The scrim keeps the panel legible over a bright photo, and the panel
-             never outgrows the area: long labels ellipsize and extra options scroll. -->
-        <com.eddboy.photorawsync.ViewerMenuView
-            android:id="@+id/viewer_menu"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:background="@color/viewer_menu_scrim"
-            android:contentDescription="@string/viewer_menu_description"
-            android:padding="@dimen/viewer_menu_inset"
-            android:saveEnabled="false"
-            android:visibility="gone">
-
-            <!-- Clickable so a tap inside the panel, between rows, keeps the menu open. -->
-            <com.google.android.material.card.MaterialCardView
-                android:clickable="true"
-                style="@style/Widget.PhotoRawSync.ViewerMenu"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="top|end"
-                android:padding="@dimen/viewer_menu_panel_padding">
-
-                <androidx.recyclerview.widget.RecyclerView
-                    android:id="@+id/viewer_menu_list"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager"
-                    android:saveEnabled="false" />
-            </com.google.android.material.card.MaterialCardView>
-        </com.eddboy.photorawsync.ViewerMenuView>
     </FrameLayout>
 
     <LinearLayout
-        android:id="@+id/viewer_rating_editor"
-        android:layout_width="match_parent"
+        android:id="@+id/viewer_controls"
+        android:layout_width="0dp"
         android:layout_height="wrap_content"
+        android:background="@color/viewer_photo_toolbar"
+        android:gravity="center_vertical"
+        android:minHeight="60dp"
+        android:orientation="horizontal"
+        android:paddingHorizontal="10dp"
+        android:paddingVertical="4dp"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent">
+
+        <androidx.appcompat.widget.AppCompatImageButton
+            android:id="@+id/viewer_back"
+            style="@style/Widget.PhotoRawSync.IconButton"
+            android:contentDescription="@string/viewer_back"
+            app:srcCompat="@drawable/ic_back" />
+
+        <com.google.android.material.button.MaterialButtonToggleGroup
+            android:id="@+id/viewer_format"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="4dp"
+            android:visibility="gone"
+            app:selectionRequired="true"
+            app:singleSelection="true">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/viewer_jpeg"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:minWidth="56dp"
+                android:paddingHorizontal="12dp"
+                android:saveEnabled="false"
+                android:textColor="@color/gallery_filter_text"
+                app:backgroundTint="@color/gallery_filter_background"
+                android:text="@string/viewer_jpeg"
+                app:strokeColor="@color/gallery_filter_stroke" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/viewer_raw"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:minWidth="56dp"
+                android:paddingHorizontal="12dp"
+                android:saveEnabled="false"
+                android:textColor="@color/gallery_filter_text"
+                app:backgroundTint="@color/gallery_filter_background"
+                android:text="@string/viewer_raw"
+                app:strokeColor="@color/gallery_filter_stroke" />
+        </com.google.android.material.button.MaterialButtonToggleGroup>
+
+        <Space
+            android:layout_width="0dp"
+            android:layout_height="0dp"
+            android:layout_weight="1" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/viewer_hq"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:checkable="true"
+            android:contentDescription="@string/viewer_hq_description"
+            android:enabled="false"
+            android:minWidth="48dp"
+            android:paddingHorizontal="12dp"
+            android:saveEnabled="false"
+            android:text="@string/viewer_hq"
+            android:textColor="@color/viewer_hq_text"
+            app:backgroundTint="@color/viewer_hq_background"
+            app:strokeWidth="0dp" />
+
+        <androidx.appcompat.widget.AppCompatImageButton
+            android:id="@+id/viewer_more"
+            style="@style/Widget.PhotoRawSync.IconButton"
+            android:layout_marginStart="4dp"
+            android:contentDescription="@string/viewer_more_options"
+            app:srcCompat="@drawable/ic_more_vertical" />
+    </LinearLayout>
+
+    <!-- The dropdown the three-dot button opens, hung under it at the trailing corner of the
+         media area. The scrim keeps the panel legible over a bright photo, and the panel
+         never outgrows the area: long labels ellipsize and extra options scroll. -->
+    <com.eddboy.photorawsync.ViewerMenuView
+        android:id="@+id/viewer_menu"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:background="@color/viewer_menu_scrim"
+        android:contentDescription="@string/viewer_menu_description"
+        android:padding="@dimen/viewer_menu_inset"
+        android:saveEnabled="false"
+        android:visibility="gone"
+        app:layout_constraintBottom_toTopOf="@id/viewer_rating_editor"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/viewer_controls">
+
+        <!-- Clickable so a tap inside the panel, between rows, keeps the menu open. -->
+        <com.google.android.material.card.MaterialCardView
+            android:clickable="true"
+            style="@style/Widget.PhotoRawSync.ViewerMenu"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top|end"
+            android:padding="@dimen/viewer_menu_panel_padding">
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/viewer_menu_list"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager"
+                android:saveEnabled="false" />
+        </com.google.android.material.card.MaterialCardView>
+    </com.eddboy.photorawsync.ViewerMenuView>
+
+    <LinearLayout
+        android:id="@id/viewer_rating_editor"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:background="@color/viewer_chrome"
         android:gravity="center_horizontal"
         android:orientation="vertical"
-        android:paddingTop="4dp"
-        android:visibility="gone">
+        android:paddingTop="6dp"
+        android:paddingBottom="8dp"
+        android:visibility="gone"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent">
 
         <LinearLayout
             android:layout_width="wrap_content"
@@ -187,7 +204,7 @@
                 android:contentDescription="@string/rating_previous_item"
                 android:scaleType="center"
                 app:srcCompat="@drawable/ic_back"
-                app:tint="?android:attr/textColorSecondary" />
+                app:tint="@color/viewer_icon" />
 
             <LinearLayout
                 android:id="@+id/viewer_stars"
@@ -203,14 +220,14 @@
                 android:contentDescription="@string/rating_next_item"
                 android:scaleType="center"
                 app:srcCompat="@drawable/ic_forward"
-                app:tint="?android:attr/textColorSecondary" />
+                app:tint="@color/viewer_icon" />
         </LinearLayout>
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/viewer_reject"
-            style="@style/Widget.Material3.Button.TextButton"
+            style="@style/Widget.PhotoRawSync.Button.Tonal"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="@string/cull_reject" />
     </LinearLayout>
-</LinearLayout>
+</androidx.constraintlayout.widget.ConstraintLayout>

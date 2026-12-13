@@ -10,6 +10,7 @@ import android.os.Bundle
 import android.provider.DocumentsContract
 import android.view.View
 import android.widget.Button
+import android.widget.ImageView
 import android.widget.TextView
 import androidx.activity.result.ActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -21,7 +22,8 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isVisible
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
-import com.google.android.material.tabs.TabLayout
+import com.google.android.material.navigation.NavigationBarView
+import com.google.android.material.progressindicator.LinearProgressIndicator
 import com.google.android.material.textfield.MaterialAutoCompleteTextView
 import com.google.android.material.textfield.TextInputLayout
 import kotlinx.coroutines.CoroutineScope
@@ -32,6 +34,7 @@ import kotlinx.coroutines.launch
 class MainActivity : AppCompatActivity() {
     private lateinit var model: SyncViewModel
     private lateinit var cardTitle: TextView
+    private lateinit var cardIcon: ImageView
     private lateinit var cardName: TextView
     private lateinit var phoneName: TextView
     private lateinit var chooseCard: Button
@@ -42,7 +45,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var sync: Button
     private lateinit var status: TextView
     private lateinit var summary: TextView
-    private lateinit var indicator: View
+    private lateinit var indicator: LinearProgressIndicator
     private var screenUpdates: Job? = null
     private var deviceChoices: List<Pair<String, String>> = emptyList()
     private var pendingCardId: String? = null
@@ -76,12 +79,13 @@ class MainActivity : AppCompatActivity() {
                 WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
             )
             view.setPadding(safeArea.left, safeArea.top, safeArea.right, safeArea.bottom)
-            insets
+            WindowInsetsCompat.CONSUMED
         }
 
         model = ViewModelProvider(this)[SyncViewModel::class.java]
         pendingCardId = savedInstanceState?.getString(PENDING_CARD_ID)
         cardTitle = findViewById(R.id.card_source_title)
+        cardIcon = findViewById(R.id.card_source_icon)
         cardName = findViewById(R.id.card_name)
         phoneName = findViewById(R.id.phone_name)
         chooseCard = findViewById(R.id.choose_card)
@@ -116,17 +120,18 @@ class MainActivity : AppCompatActivity() {
             }
         }
         render(model.state.value)
-        val tabs = findViewById<TabLayout>(R.id.main_tabs)
-        tabs.addOnTabSelectedListener(object : TabLayout.OnTabSelectedListener {
-            override fun onTabSelected(tab: TabLayout.Tab) = showTab(tab.position)
-            override fun onTabUnselected(tab: TabLayout.Tab) = Unit
-            override fun onTabReselected(tab: TabLayout.Tab) = Unit
-        })
-        if (savedInstanceState?.getInt(SELECTED_TAB) == GALLERY_TAB) {
-            tabs.getTabAt(GALLERY_TAB)?.select()
+        val navigation = findViewById<NavigationBarView>(R.id.main_navigation)
+        val restoredTab = savedInstanceState?.getInt(SELECTED_TAB, SYNC_TAB) ?: SYNC_TAB
+        navigation.selectedItemId = if (restoredTab == GALLERY_TAB) {
+            R.id.navigation_gallery
         } else {
-            showTab(SYNC_TAB)
+            R.id.navigation_sync
         }
+        navigation.setOnItemSelectedListener { item ->
+            showTab(if (item.itemId == R.id.navigation_gallery) GALLERY_TAB else SYNC_TAB)
+            true
+        }
+        showTab(restoredTab)
     }
 
     private fun showTab(position: Int) {
@@ -223,13 +228,21 @@ class MainActivity : AppCompatActivity() {
         choosePhone.isEnabled = !state.busy
         sync.isEnabled = state.sourceFolder != null && state.phone != null && !state.busy
         sync.text = getString(if (state.syncing) R.string.syncing else R.string.sync)
-        indicator.isVisible = state.syncing || state.choosingFolder
-
         val progress = state.progress
+        if (indicator.isIndeterminate != state.choosingFolder) {
+            indicator.isVisible = false
+            indicator.isIndeterminate = state.choosingFolder
+        }
+        if (!state.choosingFolder) indicator.setProgressCompat(progress.percent, false)
+        indicator.isVisible = state.syncing || state.choosingFolder || state.completed
+
         status.text = when {
             state.error != null -> state.error
             state.choosingFolder -> getString(R.string.opening_folder)
-            state.syncing && progress.currentFile != null -> getString(R.string.checking_file, progress.currentFile)
+            state.syncing && progress.currentFile != null -> getString(
+                if (progress.copying) R.string.copying_file else R.string.checking_file,
+                progress.currentFile
+            )
             state.syncing -> getString(R.string.checking_folders)
             state.completed && progress.total == 0 && progress.copied == 0 -> getString(R.string.no_media)
             state.completed && progress.copied == 0 -> getString(R.string.up_to_date)
@@ -247,6 +260,7 @@ class MainActivity : AppCompatActivity() {
         val device = state.selectedDevice
         val deviceFolder = device?.approvedFolder
         cardTitle.setText(if (state.useDeviceSource) R.string.card_title else R.string.folder_source_title)
+        cardIcon.setImageResource(if (state.useDeviceSource) R.drawable.ic_card else R.drawable.ic_folder)
         deviceField.isVisible = state.useDeviceSource
         deviceField.isEnabled = !state.busy && state.devices.isNotEmpty()
         switchSource.isEnabled = !state.busy

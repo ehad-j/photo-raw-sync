@@ -456,6 +456,7 @@ class GalleryFragment : Fragment(R.layout.screen_gallery) {
         val view = requireView()
         view.requireViewById<View>(R.id.gallery_status).isVisible = message != null || loading
         view.requireViewById<View>(R.id.gallery_loading).isVisible = loading
+        view.requireViewById<View>(R.id.gallery_status_icon).isVisible = message != null && !loading
         view.requireViewById<View>(R.id.gallery_choose_folder).isVisible = offerPicker
         view.requireViewById<TextView>(R.id.gallery_message).apply {
             isVisible = message != null
@@ -474,6 +475,10 @@ class GalleryThumbnailView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null
 ) : FrameLayout(context, attrs) {
+    init {
+        clipToOutline = true
+    }
+
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val edge = MeasureSpec.getSize(widthMeasureSpec)
         super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(edge, MeasureSpec.EXACTLY))

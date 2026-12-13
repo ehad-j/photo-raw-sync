@@ -12,35 +12,36 @@
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="parent"
-        app:layout_constraintWidth_max="1080dp">
-
-        <HorizontalScrollView
-            android:id="@+id/gallery_filter_scroll"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:fillViewport="true"
-            android:paddingHorizontal="8dp"
-            android:scrollbars="horizontal">
-
-            <LinearLayout
-                android:id="@+id/gallery_filters"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:gravity="center_horizontal"
-                android:orientation="horizontal" />
-        </HorizontalScrollView>
+        app:layout_constraintWidth_max="1200dp">
 
         <TextView
             android:id="@+id/gallery_folder"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:accessibilityHeading="true"
-            android:paddingHorizontal="20dp"
-            android:paddingTop="16dp"
-            android:textAppearance="?attr/textAppearanceTitleLarge"
+            android:paddingHorizontal="@dimen/sync_screen_gutter"
+            android:paddingTop="10dp"
+            android:paddingBottom="8dp"
+            android:textAppearance="@style/TextAppearance.PhotoRawSync.Display"
             android:textColor="?attr/colorOnSurface"
             android:visibility="gone" />
+
+        <HorizontalScrollView
+            android:id="@+id/gallery_filter_scroll"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="4dp"
+            android:clipToPadding="false"
+            android:paddingStart="@dimen/sync_screen_gutter"
+            android:paddingEnd="@dimen/sync_screen_gutter"
+            android:scrollbars="none">
+
+            <LinearLayout
+                android:id="@+id/gallery_filters"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal" />
+        </HorizontalScrollView>
 
         <FrameLayout
             android:layout_width="match_parent"
@@ -52,7 +53,8 @@
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:clipToPadding="false"
-                android:padding="12dp"
+                android:paddingHorizontal="@dimen/gallery_grid_gutter"
+                android:paddingBottom="12dp"
                 android:scrollbars="vertical"
                 android:visibility="gone" />
 
@@ -73,19 +75,32 @@
                     android:indeterminate="true"
                     android:visibility="gone" />
 
+                <androidx.appcompat.widget.AppCompatImageView
+                    android:id="@+id/gallery_status_icon"
+                    android:layout_width="60dp"
+                    android:layout_height="60dp"
+                    android:layout_marginBottom="16dp"
+                    android:background="@drawable/icon_tile"
+                    android:importantForAccessibility="no"
+                    android:padding="16dp"
+                    android:visibility="gone"
+                    app:srcCompat="@drawable/ic_gallery"
+                    app:tint="?attr/colorOnPrimaryContainer" />
+
                 <TextView
                     android:id="@+id/gallery_message"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:accessibilityLiveRegion="polite"
                     android:gravity="center"
+                    android:maxWidth="300dp"
                     android:textAppearance="?attr/textAppearanceBodyLarge"
                     android:textColor="?attr/colorOnSurfaceVariant"
                     android:visibility="gone" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/gallery_choose_folder"
-                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    style="@style/Widget.PhotoRawSync.Button.Tonal"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="12dp"
@@ -96,7 +111,7 @@
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/gallery_delete_all_rejected"
-            style="@style/Widget.Material3.Button.OutlinedButton"
+            style="@style/Widget.PhotoRawSync.Button.Destructive"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginHorizontal="16dp"
@@ -105,12 +120,8 @@
             android:gravity="center"
             android:minHeight="56dp"
             android:text="@string/cull_delete_all"
-            android:textColor="?attr/colorError"
             android:visibility="gone"
-            app:icon="@drawable/ic_delete"
-            app:iconGravity="textStart"
-            app:iconTint="?attr/colorError"
-            app:strokeColor="?attr/colorError" />
+            app:icon="@drawable/ic_delete" />
 
         <LinearLayout
             android:id="@+id/gallery_delete_actions"
@@ -145,15 +156,13 @@
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/gallery_delete_rejected"
-                style="@style/Widget.Material3.Button.OutlinedButton"
+                style="@style/Widget.PhotoRawSync.Button.Destructive"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
                 android:maxLines="2"
                 android:paddingHorizontal="4dp"
-                android:text="@string/cull_delete"
-                android:textColor="?attr/colorError"
-                app:strokeColor="?attr/colorError" />
+                android:text="@string/cull_delete" />
         </LinearLayout>
     </LinearLayout>
 </androidx.constraintlayout.widget.ConstraintLayout>

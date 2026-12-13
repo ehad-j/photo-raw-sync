@@ -15,7 +15,9 @@ internal data class ImportProgress(
     val total: Int? = null,
     val copied: Int = 0,
     val skipped: Int = 0,
-    val currentFile: String? = null
+    val currentFile: String? = null,
+    val percent: Int = 0,
+    val copying: Boolean = false
 )
 
 internal class MediaImporter(private val context: Context) {
@@ -94,12 +96,26 @@ internal class MediaImporter(private val context: Context) {
         var presentDigests: MutableSet<String>? = null
         var archivedDigests: Set<String>? = null
 
+        val sizeWeighted = media.all { it.size != null }
+        fun weight(file: MediaDocument): Double =
+            if (sizeWeighted) checkNotNull(file.size).coerceAtLeast(1L).toDouble() else 1.0
+
+        val totalWeight = media.sumOf(::weight)
+        // Reserve 100% for when all copies have been verified and published.
+        fun percentAt(weight: Double): Int = (100 * weight / totalWeight).toInt().coerceIn(0, 99)
+
+        var cumulativeWeight = 0.0
         for (file in media) {
             currentCoroutineContext().ensureActive()
-            progress = progress.copy(currentFile = file.name)
+            val weightBeforeFile = cumulativeWeight
+            val fileWeight = weight(file)
+            cumulativeWeight += fileWeight
+            progress = progress.copy(currentFile = file.name, percent = percentAt(weightBeforeFile), copying = false)
             onProgress(progress)
             try {
-                val digest = fingerprintMedia(resolver, file)
+                var fileBytes = file.size ?: 0L
+                val measureSize: ((Long) -> Unit)? = if (file.size == null) { bytes -> fileBytes = bytes } else null
+                val digest = fingerprintMedia(resolver, file, onBytesProcessed = measureSize)
                 if (recovered.remove(digest)) continue
                 val wasCleared = digest in clearedDigests
                 val alreadyInHistoryOrRoot = if (skipDeletedFiles && !wasCleared) {
@@ -120,9 +136,22 @@ internal class MediaImporter(private val context: Context) {
                     if (wasCleared) history.rememberPresentCopy(destinationKey, digest)
                     progress = progress.copy(skipped = progress.skipped + 1)
                 } else {
+                    progress = progress.copy(copying = true)
+                    onProgress(progress)
                     val published = importFile(
                         file, digest, destinationRoot, destinationKey, destinationFiles.keys, history
-                    )
+                    ) { copiedBytes ->
+                        val fraction = if (fileBytes > 0) {
+                            (copiedBytes.toDouble() / fileBytes).coerceAtMost(1.0)
+                        } else {
+                            0.0
+                        }
+                        val percent = percentAt(weightBeforeFile + fileWeight * fraction)
+                        if (percent > progress.percent) {
+                            progress = progress.copy(percent = percent)
+                            onProgress(progress)
+                        }
+                    }
                     destinationFiles[published.name.lowercase(Locale.ROOT)] = published
                     presentDigests?.add(digest)
                     progress = progress.copy(copied = progress.copied + 1)
@@ -135,7 +164,7 @@ internal class MediaImporter(private val context: Context) {
                 throw SyncException("Access to ${file.name} was lost. Reconnect the card or select the folders again.", e)
             }
         }
-        return progress.copy(currentFile = null)
+        return progress.copy(currentFile = null, percent = 100, copying = false)
     }
 
     private suspend fun fingerprintArchives(
@@ -171,7 +200,8 @@ internal class MediaImporter(private val context: Context) {
         destinationRoot: Uri,
         destinationKey: String,
         existingNames: Set<String>,
-        history: ImportHistory
+        history: ImportHistory,
+        onBytesCopied: (Long) -> Unit
     ): MediaDocument {
         val stageName = "$IMPORT_STAGING_PREFIX${UUID.randomUUID()}.part"
         val pending = PendingImport(digest, file.name, stageName)
@@ -181,7 +211,7 @@ internal class MediaImporter(private val context: Context) {
 
         try {
             val copiedDigest = resolver.openOutputStream(staging, "wt")?.use { output ->
-                fingerprintMedia(resolver, file, output)
+                fingerprintMedia(resolver, file, output, onBytesProcessed = onBytesCopied)
             } ?: throw IOException("Could not open the temporary file")
             if (copiedDigest != digest) throw IOException("The source file changed while copying")
         } catch (e: IOException) {

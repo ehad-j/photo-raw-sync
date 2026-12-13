@@ -11,7 +11,8 @@ import java.util.Locale
 internal suspend fun fingerprintMedia(
     resolver: ContentResolver,
     file: MediaDocument,
-    output: OutputStream? = null
+    output: OutputStream? = null,
+    onBytesProcessed: ((Long) -> Unit)? = null
 ): String {
     val job = currentCoroutineContext()
     val digest = MessageDigest.getInstance("SHA-256")
@@ -26,6 +27,7 @@ internal suspend fun fingerprintMedia(
             digest.update(buffer, 0, count)
             output?.write(buffer, 0, count)
             size += count
+            onBytesProcessed?.invoke(size)
         }
     }
     if (file.size != null && size != file.size) throw IOException("Could not read the entire source file")

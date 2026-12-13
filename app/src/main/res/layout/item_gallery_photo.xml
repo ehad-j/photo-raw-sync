@@ -4,17 +4,16 @@
     android:id="@+id/gallery_tile"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_margin="3dp"
+    android:layout_margin="4dp"
+    android:background="@drawable/gallery_tile_background"
     android:foreground="?attr/selectableItemBackground">
 
     <com.google.android.material.imageview.ShapeableImageView
         android:id="@+id/gallery_thumbnail"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="@color/sync_panel"
         android:importantForAccessibility="no"
-        android:scaleType="centerCrop"
-        app:shapeAppearanceOverlay="@style/ShapeAppearanceOverlay.PhotoRawSync.Thumbnail" />
+        android:scaleType="centerCrop" />
 
     <ImageView
         android:id="@+id/gallery_video_play"
@@ -52,7 +51,7 @@
         android:background="@drawable/gallery_format_background"
         android:importantForAccessibility="no"
         android:includeFontPadding="false"
-        android:paddingHorizontal="6dp"
+        android:paddingHorizontal="7dp"
         android:paddingVertical="3dp"
         android:textColor="@android:color/white"
         android:textSize="11sp"
@@ -84,7 +83,7 @@
         android:importantForAccessibility="no"
         android:includeFontPadding="false"
         android:maxLines="1"
-        android:paddingHorizontal="6dp"
+        android:paddingHorizontal="7dp"
         android:paddingVertical="3dp"
         android:textColor="@android:color/white"
         android:textSize="11sp"
