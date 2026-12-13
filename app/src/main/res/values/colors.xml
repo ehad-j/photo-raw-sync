@@ -1,20 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="sync_primary">#DCF58C</color>
-    <color name="sync_on_primary">#222D0C</color>
-    <color name="sync_primary_container">#34451F</color>
-    <color name="sync_on_primary_container">#E0F5AC</color>
-    <color name="sync_surface">#101511</color>
-    <color name="sync_on_surface">#EDF3E9</color>
-    <color name="sync_on_surface_variant">#BDC9BB</color>
-    <color name="sync_outline">#849283</color>
-    <color name="sync_outline_subtle">#344137</color>
-    <color name="sync_panel">#19211B</color>
-    <color name="sync_raised">#263129</color>
+    <color name="sync_primary">#C7D0DF</color>
+    <color name="sync_on_primary">#202225</color>
+    <color name="sync_primary_container">#495569</color>
+    <color name="sync_on_primary_container">#F0F3FA</color>
+    <color name="sync_surface">#202225</color>
+    <color name="sync_on_surface">#F2F3F5</color>
+    <color name="sync_on_surface_variant">#C2C7D0</color>
+    <color name="sync_outline">#8D96A5</color>
+    <color name="sync_outline_subtle">#40444B</color>
+    <color name="sync_panel">#2F3136</color>
+    <color name="sync_raised">#40444B</color>
     <color name="sync_error">#FFB4AB</color>
     <color name="sync_on_error">#541E1B</color>
     <color name="sync_error_container">#472420</color>
     <color name="sync_on_error_container">#FFDAD5</color>
-    <color name="viewer_chrome">#161B17</color>
+    <color name="viewer_chrome">#292B2F</color>
     <color name="viewer_menu_scrim">#80000000</color>
 </resources>
