@@ -30,12 +30,38 @@ internal class GalleryRatings(context: Context) {
 
     suspend fun applyTo(folder: Uri, items: List<GalleryItem>): List<GalleryItem> = withContext(disk) {
         val recordsByUri = database.read(folder).groupBy(RatedDocument::uri)
-        items.map { item ->
-            val state = item.files.mapNotNull { file ->
+        val singlesByRating = mutableMapOf<Long, MutableList<GalleryItem>>()
+        val rated = items.map { item ->
+            val records = item.files.mapNotNull { file ->
                 recordsByUri[file.uri.toString()]?.firstOrNull { it.matches(file) }
-            }.cullingState()
-            if (item.cullingState == state) item else item.copy(rating = state.stars, rejected = state.rejected)
+            }
+            val state = records.cullingState()
+            val rejected = state.rejected || item.hasArchivedFiles
+            val display = if (item.rating == state.stars && item.rejected == rejected) item
+            else item.copy(rating = state.stars, rejected = rejected)
+            if (rejected && item.rawAlternative == null) {
+                records.singleOrNull()?.let { record ->
+                    singlesByRating.getOrPut(record.ratingId) { mutableListOf() }.add(display)
+                }
+            }
+            display
         }
+
+        // A provider can complete only one side of a pair. Match its saved identity across folders.
+        val partners = mutableMapOf<Uri, MediaDocument>()
+        for (group in singlesByRating.values) {
+            if (group.size != 2) continue
+            val jpeg = group.singleOrNull { it.primary.isJpeg } ?: continue
+            val raw = group.singleOrNull { it.primary.isRaw } ?: continue
+            if (jpeg.archived != raw.archived) partners[jpeg.primary.uri] = raw.primary
+        }
+        if (partners.isEmpty()) return@withContext rated
+
+        val pairedRaw = partners.values.mapTo(mutableSetOf(), MediaDocument::uri)
+        rated.filterNot { it.primary.uri in pairedRaw }
+            .map { item ->
+                partners[item.primary.uri]?.let { item.copy(rawAlternative = it) } ?: item
+            }.sortedWith(galleryOrder)
     }
 
     fun toggleRating(folder: Uri, item: GalleryItem, stars: Int): Deferred<CullingState> =
@@ -67,6 +93,24 @@ internal class GalleryRatings(context: Context) {
             }
         }
         saved.firstOrNull()?.state ?: CullingState()
+    }
+
+    /** Save the aliases and fingerprints before any provider URIs can change. */
+    suspend fun prepareMove(folder: Uri, item: GalleryItem) = withContext(Dispatchers.IO) {
+        hashing.withLock {
+            val records = withContext(disk) {
+                database.update(folder, item.files) { it.copy(rejected = true) }
+            }
+            for (record in records.filter { it.digest == null }) {
+                val file = item.files.first { record.matches(it) }
+                val digest = fingerprintMedia(resolver, file)
+                withContext(disk) { database.rememberDigest(folder, record, digest) }
+            }
+        }
+    }
+
+    suspend fun relocate(folder: Uri, previous: List<MediaDocument>, current: MediaDocument) = withContext(disk) {
+        database.relocate(folder, previous, current)
     }
 
     /** Reconcile saved culling decisions and unmatched candidates with a matching byte count. */

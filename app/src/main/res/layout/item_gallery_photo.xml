@@ -45,6 +45,24 @@
         android:visibility="gone" />
 
     <TextView
+        android:id="@+id/gallery_archived_badge"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|end"
+        android:layout_margin="6dp"
+        android:background="@drawable/gallery_format_background"
+        android:ellipsize="end"
+        android:importantForAccessibility="no"
+        android:includeFontPadding="false"
+        android:maxLines="1"
+        android:paddingHorizontal="4dp"
+        android:paddingVertical="3dp"
+        android:text="@string/cull_archive_name"
+        android:textColor="@android:color/white"
+        android:textSize="11sp"
+        android:visibility="gone" />
+
+    <TextView
         android:id="@+id/gallery_format"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"

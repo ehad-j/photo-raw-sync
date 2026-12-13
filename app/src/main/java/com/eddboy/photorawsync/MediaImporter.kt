@@ -6,7 +6,6 @@ import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.IOException
 import java.util.Locale
@@ -35,13 +34,13 @@ internal class MediaImporter(private val context: Context) {
         destination: Uri,
         skipDeletedFiles: Boolean = true,
         onProgress: (ImportProgress) -> Unit
-    ): ImportProgress = syncLock.withLock {
+    ): ImportProgress = destinationOperations.withLock {
         ImportHistory(context).use { history ->
             syncFolders(source, destination, history, skipDeletedFiles, onProgress)
         }
     }
 
-    suspend fun clearDeletedHistory() = syncLock.withLock {
+    suspend fun clearDeletedHistory() = destinationOperations.withLock {
         ImportHistory(context).use { it.clearDeletedHistory() }
     }
 
@@ -93,6 +92,7 @@ internal class MediaImporter(private val context: Context) {
 
         val clearedDigests = history.clearedDigests(destinationKey)
         var presentDigests: MutableSet<String>? = null
+        var archivedDigests: Set<String>? = null
 
         for (file in media) {
             currentCoroutineContext().ensureActive()
@@ -102,13 +102,19 @@ internal class MediaImporter(private val context: Context) {
                 val digest = fingerprintMedia(resolver, file)
                 if (recovered.remove(digest)) continue
                 val wasCleared = digest in clearedDigests
-                val alreadyImported = if (skipDeletedFiles && !wasCleared) {
+                val alreadyInHistoryOrRoot = if (skipDeletedFiles && !wasCleared) {
                     history.contains(destinationKey, digest)
                 } else {
                     val existing = presentDigests ?: fingerprintDestination(destinationFiles.values, media).also {
                         presentDigests = it
                     }
                     digest in existing
+                }
+                val alreadyImported = alreadyInHistoryOrRoot || run {
+                    val existingArchives = archivedDigests ?: fingerprintArchives(
+                        destination, destinationFiles.values, media
+                    ).also { archivedDigests = it }
+                    digest in existingArchives
                 }
                 if (alreadyImported) {
                     if (wasCleared) history.rememberPresentCopy(destinationKey, digest)
@@ -130,6 +136,18 @@ internal class MediaImporter(private val context: Context) {
             }
         }
         return progress.copy(currentFile = null)
+    }
+
+    private suspend fun fingerprintArchives(
+        folder: Uri,
+        destinationFiles: Collection<MediaDocument>,
+        sourceFiles: List<MediaDocument>
+    ): Set<String> {
+        val archive = destinationFiles.rejectedDirectory() ?: return emptySet()
+        val archivedFiles = folderOperation("Couldn’t check existing files in _rejected.") {
+            documents.children(folder, DocumentsContract.getDocumentId(archive.uri))
+        }
+        return fingerprintDestination(archivedFiles, sourceFiles)
     }
 
     private suspend fun fingerprintDestination(
@@ -272,7 +290,6 @@ internal class MediaImporter(private val context: Context) {
         }
 
     companion object {
-        private val syncLock = Mutex()
         private const val STAGING_MIME = "application/octet-stream"
 
     }

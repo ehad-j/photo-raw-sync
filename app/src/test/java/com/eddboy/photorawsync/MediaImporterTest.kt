@@ -22,6 +22,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowContentResolver
 import java.io.File
+import java.io.FileNotFoundException
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [29], manifest = Config.NONE)
@@ -369,8 +370,129 @@ class MediaImporterTest {
         }
     }
 
-    private fun registerTestDocuments(context: Context) {
-        val provider = TestDocuments(files.root)
+    @Test
+    fun movingARejectedPairPreservesStarsAndPreventsSyncFromRestoringItToTheRoot() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val card = files.newFolder("move-card")
+        val phone = files.newFolder("move-phone")
+        card.resolve("photo.jpg").writeText("jpeg bytes")
+        card.resolve("photo.raf").writeText("raw bytes")
+        registerTestDocuments(context)
+        val source = DocumentsContract.buildTreeDocumentUri(AUTHORITY, card.name)
+        val destination = DocumentsContract.buildTreeDocumentUri(AUTHORITY, phone.name)
+        val importer = MediaImporter(context)
+        assertEquals(2, importer.sync(source, destination) {}.copied)
+
+        val images = GalleryImages(context)
+        val ratings = GalleryRatings(context)
+        val moves = RejectedMoves(context, ratings)
+        val original = images.list(destination).single()
+        ratings.toggleRating(destination, original, 4).await()
+        ratings.setRejected(destination, original, true).await()
+        val marked = ratings.applyTo(destination, images.list(destination))
+        assertEquals(RejectedMoveSummary(1, 0, null), moves.move(destination, marked))
+
+        val archived = ratings.applyTo(destination, images.list(destination)).single()
+        assertTrue(archived.archived)
+        assertTrue(archived.rejected)
+        assertEquals(4, archived.rating)
+        assertEquals(setOf("photo.jpg", "photo.raf"), phone.resolve("_rejected").list()!!.toSet())
+        assertFalse(phone.resolve("photo.jpg").exists())
+        assertEquals(0, importer.sync(source, destination, skipDeletedFiles = false) {}.copied)
+        importer.clearDeletedHistory()
+        assertEquals(0, importer.sync(source, destination) {}.copied)
+
+        moves.restore(destination, archived)
+        val restored = ratings.applyTo(destination, images.list(destination)).single()
+        assertFalse(restored.hasArchivedFiles)
+        assertFalse(restored.rejected)
+        assertEquals(4, restored.rating)
+        assertEquals("jpeg bytes", phone.resolve("photo.jpg").readText())
+        assertEquals("raw bytes", phone.resolve("photo.raf").readText())
+        assertTrue(phone.resolve("_rejected").list()!!.isEmpty())
+    }
+
+    @Test
+    fun interruptedPairCanBeRetriedWithoutMovingItsArchivedVariantAgain() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val phone = files.newFolder("split-phone")
+        phone.resolve("pair.jpg").writeText("jpeg bytes")
+        phone.resolve("pair.raf").writeText("raw bytes")
+        var blockMoves = true
+        registerTestDocuments(context) { file, target ->
+            blockMoves && (file.name == "pair.raf" || target == phone)
+        }
+        val destination = DocumentsContract.buildTreeDocumentUri(AUTHORITY, phone.name)
+        val images = GalleryImages(context)
+        val ratings = GalleryRatings(context)
+        val mover = RejectedMoves(context, ratings)
+        val pair = images.list(destination).single()
+        ratings.toggleRating(destination, pair, 3).await()
+        ratings.setRejected(destination, pair, true).await()
+
+        val result = mover.move(destination, ratings.applyTo(destination, images.list(destination)))
+        assertEquals(0, result.moved)
+        assertEquals(1, result.failed)
+        assertTrue(phone.resolve("_rejected/pair.jpg").exists())
+        assertTrue(phone.resolve("pair.raf").exists())
+        val split = ratings.applyTo(destination, images.list(destination)).single()
+        assertTrue(split.hasArchivedFiles)
+        assertFalse(split.archived)
+        assertEquals(3, split.rating)
+
+        blockMoves = false
+        assertEquals(RejectedMoveSummary(1, 0, null), mover.move(destination, listOf(split)))
+        val moved = ratings.applyTo(destination, images.list(destination)).single()
+        assertTrue(moved.archived)
+        assertEquals(3, moved.rating)
+        assertEquals(setOf("pair.jpg", "pair.raf"), phone.resolve("_rejected").list()!!.toSet())
+    }
+
+    @Test
+    fun movePreservesBothCopiesWhenTheRejectedFolderContainsANameCollision() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val phone = files.newFolder("collision-phone")
+        val archived = phone.resolve("_rejected").apply { mkdir() }
+        phone.resolve("photo.jpg").writeText("root jpeg")
+        archived.resolve("photo.jpg").writeText("archived jpeg")
+        registerTestDocuments(context)
+
+        val destination = DocumentsContract.buildTreeDocumentUri(AUTHORITY, phone.name)
+        val images = GalleryImages(context)
+        val ratings = GalleryRatings(context)
+        val original = images.list(destination).single { !it.archived }
+        ratings.setRejected(destination, original, true).await()
+        val items = ratings.applyTo(destination, images.list(destination))
+        val result = RejectedMoves(context, ratings).move(destination, items)
+
+        assertEquals(RejectedMoveSummary(0, 1, R.string.cull_move_conflict), result)
+        assertEquals("root jpeg", phone.resolve("photo.jpg").readText())
+        assertEquals("archived jpeg", archived.resolve("photo.jpg").readText())
+    }
+
+    @Test
+    fun syncRecognizesFilesAlreadyInRejectedWithoutAnImportRecord() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val card = files.newFolder("archive-card")
+        val phone = files.newFolder("archive-phone")
+        card.resolve("photo.jpg").writeText("camera jpeg")
+        val rejected = phone.resolve("_rejected").apply { mkdir() }
+        rejected.resolve("photo.jpg").writeText("camera jpeg")
+        registerTestDocuments(context)
+        val source = DocumentsContract.buildTreeDocumentUri(AUTHORITY, card.name)
+        val destination = DocumentsContract.buildTreeDocumentUri(AUTHORITY, phone.name)
+
+        val progress = MediaImporter(context).sync(source, destination) {}
+        assertEquals(0, progress.copied)
+        assertEquals(1, progress.skipped)
+        assertFalse(phone.resolve("photo.jpg").exists())
+    }
+
+    private fun registerTestDocuments(
+        context: Context,
+        rejectMove: (File, File) -> Boolean = { _, _ -> false }
+    ) {
+        val provider = TestDocuments(files.root, rejectMove)
         provider.attachInfo(context, ProviderInfo().apply {
             authority = AUTHORITY
             packageName = context.packageName
@@ -382,7 +504,10 @@ class MediaImporterTest {
         ShadowContentResolver.registerProviderInternal(AUTHORITY, provider)
     }
 
-    private class TestDocuments(private val root: File) : DocumentsProvider() {
+    private class TestDocuments(
+        private val root: File,
+        private val rejectMove: (File, File) -> Boolean
+    ) : DocumentsProvider() {
         override fun onCreate(): Boolean = true
 
         override fun queryRoots(projection: Array<out String>?): Cursor =
@@ -408,8 +533,22 @@ class MediaImporterTest {
 
         override fun createDocument(parentDocumentId: String, mimeType: String, displayName: String): String {
             val file = root.resolve(parentDocumentId).resolve(displayName)
-            check(file.createNewFile())
+            check(if (mimeType == Document.MIME_TYPE_DIR) file.mkdir() else file.createNewFile())
             return id(file)
+        }
+
+        override fun moveDocument(
+            sourceDocumentId: String,
+            sourceParentDocumentId: String,
+            targetParentDocumentId: String
+        ): String {
+            val file = root.resolve(sourceDocumentId)
+            val target = root.resolve(targetParentDocumentId)
+            val moved = target.resolve(file.name)
+            if (rejectMove(file, target) || moved.exists() || !file.renameTo(moved)) {
+                throw FileNotFoundException("Move unavailable")
+            }
+            return id(moved)
         }
 
         override fun renameDocument(documentId: String, displayName: String): String {
@@ -431,6 +570,9 @@ class MediaImporterTest {
                             Document.COLUMN_MIME_TYPE -> if (file.isDirectory) Document.MIME_TYPE_DIR else "application/octet-stream"
                             Document.COLUMN_SIZE -> file.length()
                             Document.COLUMN_LAST_MODIFIED -> file.lastModified()
+                            Document.COLUMN_FLAGS -> if (file.isDirectory) {
+                                Document.FLAG_DIR_SUPPORTS_CREATE
+                            } else Document.FLAG_SUPPORTS_MOVE
                             else -> null
                         })
                     }

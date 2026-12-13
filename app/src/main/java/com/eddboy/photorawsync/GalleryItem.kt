@@ -14,6 +14,9 @@ internal data class GalleryItem(
     val files: List<MediaDocument>
         get() = listOfNotNull(primary, rawAlternative)
 
+    val hasArchivedFiles: Boolean get() = files.any(MediaDocument::inRejectedFolder)
+    val archived: Boolean get() = files.all(MediaDocument::inRejectedFolder)
+
     val modified: Long
         get() = maxOf(primary.modified, rawAlternative?.modified ?: primary.modified)
 
@@ -38,6 +41,8 @@ internal fun groupGalleryItems(documents: List<MediaDocument>): List<GalleryItem
                 }
             }
         }
-        .sortedWith(compareByDescending<GalleryItem> { it.modified }
-            .thenBy { it.primary.name }
-            .thenBy { it.primary.uri.toString() })
+        .sortedWith(galleryOrder)
+
+internal val galleryOrder = compareByDescending<GalleryItem> { it.modified }
+    .thenBy { it.primary.name }
+    .thenBy { it.primary.uri.toString() }

@@ -1,6 +1,7 @@
 package com.eddboy.photorawsync
 
 import android.content.ContentResolver
+import android.database.Cursor
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
@@ -16,25 +17,36 @@ internal class FolderDocuments(private val resolver: ContentResolver) {
             ) {
                 throw IOException("Folder listing unavailable")
             }
-            val modifiedColumn = cursor.getColumnIndex(Document.COLUMN_LAST_MODIFIED)
             buildList {
-                while (cursor.moveToNext()) {
-                    val id = cursor.getString(0)
-                    val name = cursor.getString(1)
-                    val mime = cursor.getString(2).orEmpty()
-                    val size = if (cursor.isNull(3)) null else cursor.getLong(3).takeIf { it >= 0 }
-                    val modified = if (modifiedColumn < 0 || cursor.isNull(modifiedColumn)) 0L
-                    else cursor.getLong(modifiedColumn)
-                    add(MediaDocument(DocumentsContract.buildDocumentUriUsingTree(tree, id), name, mime, size, modified))
-                }
+                while (cursor.moveToNext()) add(cursor.mediaDocument(tree))
             }
         } ?: throw IOException("Could not read the folder")
+    }
+
+    fun document(tree: Uri, uri: Uri): MediaDocument {
+        val scoped = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getDocumentId(uri))
+        return resolver.query(scoped, PROJECTION, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.mediaDocument(tree) else null
+        } ?: throw IOException("Could not read the document")
+    }
+
+    private fun Cursor.mediaDocument(tree: Uri): MediaDocument {
+        val modifiedColumn = getColumnIndex(Document.COLUMN_LAST_MODIFIED)
+        val flagsColumn = getColumnIndex(Document.COLUMN_FLAGS)
+        return MediaDocument(
+            uri = DocumentsContract.buildDocumentUriUsingTree(tree, getString(0)),
+            name = getString(1),
+            mime = getString(2).orEmpty(),
+            size = if (isNull(3)) null else getLong(3).takeIf { it >= 0 },
+            modified = if (modifiedColumn < 0 || isNull(modifiedColumn)) 0L else getLong(modifiedColumn),
+            flags = if (flagsColumn < 0 || isNull(flagsColumn)) 0 else getInt(flagsColumn)
+        )
     }
 
     companion object {
         private val PROJECTION = arrayOf(
             Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE,
-            Document.COLUMN_SIZE, Document.COLUMN_LAST_MODIFIED
+            Document.COLUMN_SIZE, Document.COLUMN_LAST_MODIFIED, Document.COLUMN_FLAGS
         )
     }
 }
@@ -44,7 +56,9 @@ internal data class MediaDocument(
     val name: String,
     val mime: String,
     val size: Long?,
-    val modified: Long = 0
+    val modified: Long = 0,
+    val flags: Int = 0,
+    val inRejectedFolder: Boolean = false
 ) {
     private val extension get() = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
 
@@ -67,5 +81,10 @@ internal data class MediaDocument(
         private val MEDIA_STORE_TEMP_NAME = Regex("""\.(pending|trashed)-\d+-.+""", RegexOption.IGNORE_CASE)
     }
 }
+
+internal const val REJECTED_FOLDER_NAME = "_rejected"
+
+internal fun Collection<MediaDocument>.rejectedDirectory(): MediaDocument? =
+    singleOrNull { it.name == REJECTED_FOLDER_NAME && it.mime == Document.MIME_TYPE_DIR }
 
 internal const val IMPORT_STAGING_PREFIX = ".photorawsync-"

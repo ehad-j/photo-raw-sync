@@ -6,6 +6,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import android.net.Uri
 import androidx.core.database.sqlite.transaction
+import java.io.IOException
 
 internal data class CullingState(val stars: Int? = null, val rejected: Boolean = false)
 
@@ -150,6 +151,16 @@ internal class GalleryRatingStore(context: Context) :
                 changed = true
             }
             changed
+        }
+
+    fun relocate(folder: Uri, previous: List<MediaDocument>, current: MediaDocument) =
+        writableDatabase.transaction {
+            val record = read(folder).firstOrNull { entry -> previous.any(entry::matches) }
+                ?: throw IOException("No culling record for moved document")
+            writeDocument(current.record(record.ratingId, record.state, record.digest))
+            if (record.uri != current.uri.toString()) {
+                delete("rated_documents", "rating_id = ? AND uri = ?", arrayOf(record.ratingId.toString(), record.uri))
+            }
         }
 
     private fun MediaDocument.record(id: Long, state: CullingState, digest: String?) =

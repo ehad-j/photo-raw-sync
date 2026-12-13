@@ -22,6 +22,8 @@ import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.button.MaterialButton
+import com.google.android.material.snackbar.Snackbar
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -29,6 +31,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -42,6 +45,7 @@ class GalleryFragment : Fragment(R.layout.screen_gallery) {
     private var adapter: ThumbnailAdapter? = null
     private var listedFolder: SelectedFolder? = null
     private var loadedItems: List<GalleryItem>? = null
+    private var movingRejected = false
     private var selection = GallerySelection()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -60,7 +64,7 @@ class GalleryFragment : Fragment(R.layout.screen_gallery) {
         val grid = view.requireViewById<RecyclerView>(R.id.gallery_grid)
         val layout = GridLayoutManager(requireContext(), 1)
         val thumbnails = ThumbnailAdapter(scope, galleryImages) { item ->
-            listedFolder?.let { folder ->
+            listedFolder?.takeUnless { movingRejected }?.let { folder ->
                 startActivity(ImageViewerActivity.intent(host, folder.uri, item.primary.uri, selection))
             }
         }
@@ -70,6 +74,7 @@ class GalleryFragment : Fragment(R.layout.screen_gallery) {
         grid.layoutManager = layout
         grid.adapter = thumbnails
         bindFilters(view.requireViewById(R.id.gallery_filters), grid)
+        view.requireViewById<View>(R.id.gallery_move_rejected).setOnClickListener { moveRejected() }
         grid.addOnLayoutChangeListener { _, left, _, right, _, oldLeft, _, oldRight, _ ->
             if (right - left != oldRight - oldLeft) {
                 val space = right - left - grid.paddingLeft - grid.paddingRight
@@ -164,9 +169,9 @@ class GalleryFragment : Fragment(R.layout.screen_gallery) {
         super.onResume()
         val model = ViewModelProvider(requireActivity())[SyncViewModel::class.java]
         refresh = viewScope?.launch {
-            model.state.map { it.phone to it.syncing }.distinctUntilChanged().collectLatest { (folder, _) ->
-                showFolder(folder)
-            }
+            model.state.map { it.phone to it.syncing }.distinctUntilChanged()
+                .combine(RejectedMoves.changes) { folders, _ -> folders }
+                .collectLatest { (folder, _) -> showFolder(folder) }
         }
     }
 
@@ -241,8 +246,46 @@ class GalleryFragment : Fragment(R.layout.screen_gallery) {
         }
     }
 
+    private fun moveRejected() {
+        val folder = listedFolder ?: return
+        val items = loadedItems?.let { selection.applyTo(it) }?.filterNot(GalleryItem::archived).orEmpty()
+        if (!selection.rejectedOnly || items.isEmpty() || movingRejected) return
+        val mover = RejectedMoves(requireContext().applicationContext)
+        viewScope?.launch {
+            movingRejected = true
+            renderItems()
+            try {
+                val result = mover.move(folder.uri, items)
+                val message = when {
+                    result.failed == 0 -> resources.getQuantityString(R.plurals.cull_moved, result.moved, result.moved)
+                    result.moved == 0 -> getString(result.explanation ?: R.string.cull_move_failed)
+                    else -> getString(
+                        R.string.cull_move_partial, result.moved, result.failed,
+                        getString(result.explanation ?: R.string.cull_move_failed)
+                    )
+                }
+                Snackbar.make(requireView(), message, Snackbar.LENGTH_LONG).show()
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                val reason = (e as? RejectedMoveException)?.explanation ?: R.string.cull_move_failed
+                Snackbar.make(requireView(), reason, Snackbar.LENGTH_LONG).show()
+            } finally {
+                movingRejected = false
+                if (view != null) renderItems()
+            }
+        }
+    }
+
     private fun renderItems() {
         val items = loadedItems?.let { selection.applyTo(it) }
+        val pending = if (selection.rejectedOnly) items.orEmpty().count { !it.archived } else 0
+        requireView().requireViewById<MaterialButton>(R.id.gallery_move_rejected).apply {
+            isVisible = pending > 0 || movingRejected
+            isEnabled = pending > 0 && !movingRejected
+            text = if (movingRejected) getText(R.string.cull_moving) else {
+                resources.getQuantityString(R.plurals.cull_move_rejected, pending, pending)
+            }
+        }
         requireNotNull(adapter).submitList(items.orEmpty())
         requireView().requireViewById<RecyclerView>(R.id.gallery_grid).isVisible = !items.isNullOrEmpty()
         if (items != null) {
@@ -300,6 +343,7 @@ private class ThumbnailAdapter(
         holder.load?.cancel()
         holder.format.text = formatLabel(holder.itemView.context, photo)
         holder.play.isVisible = photo.primary.isVideo
+        holder.archived.isVisible = photo.archived
         bindRating(holder, photo)
         holder.image.scaleType = ImageView.ScaleType.CENTER
         holder.image.setImageResource(R.drawable.ic_photo_placeholder)
@@ -330,9 +374,12 @@ private class ThumbnailAdapter(
         val stars = photo.rating
         holder.rating.isVisible = stars != null
         if (stars != null) holder.rating.text = context.getString(R.string.rating_badge, stars)
-        holder.itemView.contentDescription = if (stars == null) mediaDescription else {
+        val ratedDescription = if (stars == null) mediaDescription else {
             context.getString(R.string.gallery_rated_description, mediaDescription, ratingDescription(context, stars))
         }
+        holder.itemView.contentDescription = if (photo.archived) {
+            context.getString(R.string.cull_archived_description, ratedDescription)
+        } else ratedDescription
     }
 
     override fun onViewRecycled(holder: Tile) {
@@ -358,6 +405,7 @@ private class ThumbnailAdapter(
         val play: View = view.requireViewById(R.id.gallery_video_play)
         val format: TextView = view.requireViewById(R.id.gallery_format)
         val rating: TextView = view.requireViewById(R.id.gallery_rating_badge)
+        val archived: View = view.requireViewById(R.id.gallery_archived_badge)
         var load: Job? = null
     }
 

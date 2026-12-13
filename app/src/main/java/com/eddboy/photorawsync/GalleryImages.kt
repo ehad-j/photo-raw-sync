@@ -7,6 +7,7 @@ import android.graphics.ImageDecoder
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.ParcelFileDescriptor
+import android.provider.DocumentsContract
 import android.util.LruCache
 import android.util.Size
 import kotlinx.coroutines.Dispatchers
@@ -26,7 +27,15 @@ internal class GalleryImages(private val context: Context) {
     }
 
     suspend fun list(folder: Uri): List<GalleryItem> = withContext(Dispatchers.IO) {
-        groupGalleryItems(documents.children(folder).filter(MediaDocument::isGalleryMedia))
+        val root = documents.children(folder)
+        val active = groupGalleryItems(root.filter(MediaDocument::isGalleryMedia))
+        val archived = root.rejectedDirectory()?.let { directory ->
+            val id = DocumentsContract.getDocumentId(directory.uri)
+            val files = documents.children(folder, id).filter(MediaDocument::isGalleryMedia)
+            groupGalleryItems(files.map { it.copy(inRejectedFolder = true) })
+                .map { it.copy(rejected = true) }
+        }.orEmpty()
+        (active + archived).sortedWith(galleryOrder)
     }
 
     suspend fun thumbnail(media: MediaDocument): Bitmap? = withContext(Dispatchers.IO) {

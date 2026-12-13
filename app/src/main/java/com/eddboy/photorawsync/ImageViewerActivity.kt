@@ -28,6 +28,7 @@ import androidx.viewpager2.widget.ViewPager2
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.button.MaterialButtonToggleGroup
 import com.google.android.material.snackbar.Snackbar
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -241,6 +242,10 @@ class ImageViewerActivity : AppCompatActivity() {
         val uri = item.primary.uri
         if (!pendingRejections.add(uri)) return
         showRatingControls()
+        if (!rejected && item.hasArchivedFiles) {
+            restoreMovedItem(folder, item)
+            return
+        }
         val save = ratings.setRejected(folder, item, rejected)
         scope.launch {
             try {
@@ -261,6 +266,23 @@ class ImageViewerActivity : AppCompatActivity() {
                 Toast.makeText(this@ImageViewerActivity, R.string.cull_save_failed, Toast.LENGTH_SHORT).show()
             } finally {
                 pendingRejections.remove(uri)
+                showRatingControls()
+            }
+        }
+    }
+
+    private fun restoreMovedItem(folder: Uri, item: GalleryItem) {
+        scope.launch {
+            try {
+                RejectedMoves(applicationContext).restore(folder, item)
+                finish()
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                val reason = (e as? RejectedMoveException)?.explanation ?: R.string.cull_restore_failed
+                Toast.makeText(this@ImageViewerActivity, reason, Toast.LENGTH_LONG).show()
+                if (e.suppressed.isNotEmpty()) finish()
+            } finally {
+                pendingRejections.remove(item.primary.uri)
                 showRatingControls()
             }
         }
@@ -291,7 +313,11 @@ class ImageViewerActivity : AppCompatActivity() {
             button.contentDescription = if (button.isSelected) getString(R.string.rating_clear_selected, label) else label
         }
         findViewById<MaterialButton>(R.id.viewer_reject).apply {
-            setText(if (state.rejected) R.string.cull_restore else R.string.cull_reject)
+            setText(when {
+                item?.hasArchivedFiles == true -> R.string.cull_restore_to_gallery
+                state.rejected -> R.string.cull_restore
+                else -> R.string.cull_reject
+            })
             isEnabled = item != null && item.primary.uri !in pendingRejections
         }
         findViewById<View>(R.id.viewer_rating_previous).isEnabled = pager.currentItem > 0
