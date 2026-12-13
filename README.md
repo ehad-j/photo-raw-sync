@@ -60,3 +60,15 @@ To build a debug APK and run the checks from the project directory, use the Grad
 ```
 
 On Windows, use `.\gradlew.bat` with the same tasks.
+
+### GitHub Actions APK builds
+
+The [Build APK](.github/workflows/build-apk.yml) workflow builds APKs on pull requests and when triggered manually from the GitHub **Actions** tab (`workflow_dispatch`).
+
+- Every run builds `app-debug.apk` (unless you select `release` manually) and uploads it as the `photorawsync-debug-apk` workflow artifact.
+- To also build a signed `app-release.apk` (`photorawsync-release-apk`), add these repository secrets in GitHub (**Settings → Secrets and variables → Actions**):
+  - `SIGNING_KEYSTORE_BASE64` — Base64-encoded `.jks`/`.keystore` file
+  - `SIGNING_KEYSTORE_PASSWORD` — Keystore password
+  - `SIGNING_KEY_ALIAS` — Signing key alias
+  - `SIGNING_KEY_PASSWORD` — Key password
+

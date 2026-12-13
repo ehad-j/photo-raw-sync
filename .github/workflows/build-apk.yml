@@ -1,0 +1,146 @@
+name: Build APK
+
+on:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      build_variant:
+        description: 'APK variant to build'
+        required: true
+        default: 'both'
+        type: choice
+        options:
+          - both
+          - debug
+          - release
+      run_checks:
+        description: 'Run unit tests and Android lint'
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  build-apk:
+    name: Build APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '25'
+
+      - name: Accept Android SDK licenses
+        run: |
+          if [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            set +o pipefail
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null
+          fi
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Determine build plan
+        id: plan
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_VARIANT: ${{ inputs.build_variant }}
+          INPUT_RUN_CHECKS: ${{ inputs.run_checks }}
+          SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+          SIGNING_KEYSTORE_PASSWORD: ${{ secrets.SIGNING_KEYSTORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: |
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            variant="$INPUT_VARIANT"
+            run_checks="$INPUT_RUN_CHECKS"
+          else
+            variant="both"
+            run_checks="true"
+          fi
+
+          if [ -n "$SIGNING_KEYSTORE_BASE64" ] && \
+             [ -n "$SIGNING_KEYSTORE_PASSWORD" ] && \
+             [ -n "$SIGNING_KEY_ALIAS" ] && \
+             [ -n "$SIGNING_KEY_PASSWORD" ]; then
+            has_signing="true"
+          else
+            has_signing="false"
+          fi
+
+          if [ "$variant" = "release" ] && [ "$has_signing" = "false" ]; then
+            echo "::error::Release APK requested, but signing secrets (SIGNING_KEYSTORE_BASE64, SIGNING_KEYSTORE_PASSWORD, SIGNING_KEY_ALIAS, SIGNING_KEY_PASSWORD) are not configured."
+            exit 1
+          fi
+
+          build_debug="false"
+          build_release="false"
+          if [ "$variant" = "debug" ] || [ "$variant" = "both" ]; then
+            build_debug="true"
+          fi
+          if { [ "$variant" = "release" ] || [ "$variant" = "both" ]; } && [ "$has_signing" = "true" ]; then
+            build_release="true"
+          elif [ "$variant" = "both" ]; then
+            echo "::notice::Signing secrets not configured; skipping signed release APK."
+          fi
+
+          echo "run_checks=$run_checks" >> "$GITHUB_OUTPUT"
+          echo "build_debug=$build_debug" >> "$GITHUB_OUTPUT"
+          echo "build_release=$build_release" >> "$GITHUB_OUTPUT"
+
+      - name: Run unit tests and lint
+        if: steps.plan.outputs.run_checks == 'true'
+        run: ./gradlew :app:testDebugUnitTest :app:lintDebug
+
+      - name: Upload reports on failure
+        if: failure() && steps.plan.outputs.run_checks == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: gradle-reports
+          path: app/build/reports/
+          if-no-files-found: ignore
+
+      - name: Build debug APK
+        if: steps.plan.outputs.build_debug == 'true'
+        run: ./gradlew :app:assembleDebug
+
+      - name: Upload debug APK
+        if: steps.plan.outputs.build_debug == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: photorawsync-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+      - name: Build signed release APK
+        if: steps.plan.outputs.build_release == 'true'
+        env:
+          SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.SIGNING_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: |
+          keystore_file="$RUNNER_TEMP/release.keystore"
+          trap 'rm -f "$keystore_file"' EXIT
+          printf '%s' "$SIGNING_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$keystore_file"
+          export ANDROID_KEYSTORE_PATH="$keystore_file"
+          ./gradlew :app:assembleRelease
+
+      - name: Upload release APK
+        if: steps.plan.outputs.build_release == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: photorawsync-release-apk
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
