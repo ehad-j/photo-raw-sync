@@ -1,6 +1,8 @@
 package com.eddboy.photorawsync
 
 import android.graphics.Bitmap
+import android.net.Uri
+import android.util.Size
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -9,7 +11,11 @@ import androidx.core.view.isVisible
 import androidx.recyclerview.widget.RecyclerView
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+
+internal data class LoadedMediaSize(val uri: Uri, val size: Size)
 
 internal class ViewerAdapter(
     private val items: List<GalleryItem>,
@@ -21,6 +27,9 @@ internal class ViewerAdapter(
     private val onMediaTap: () -> Unit
 ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
     private val attachedVideoPages = mutableSetOf<ViewerVideoPage>()
+    private val attachedPhotoPages = mutableSetOf<PhotoPage>()
+    private val displayedSize = MutableStateFlow<LoadedMediaSize?>(null)
+    val loadedSize = displayedSize.asStateFlow()
     private var selectedPosition = RecyclerView.NO_POSITION
     private var playbackEnabled = false
     private var playingPage: ViewerVideoPage? = null
@@ -34,7 +43,9 @@ internal class ViewerAdapter(
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
         val inflater = LayoutInflater.from(parent.context)
         return if (viewType == VIDEO) {
-            ViewerVideoPage(inflater.inflate(R.layout.item_viewer_video, parent, false), onMediaTap)
+            ViewerVideoPage(
+                inflater.inflate(R.layout.item_viewer_video, parent, false), onMediaTap, ::publishLoadedSize
+            )
         } else {
             PhotoPage(inflater.inflate(R.layout.item_viewer_photo, parent, false)).apply {
                 image.setOnClickListener { onMediaTap() }
@@ -68,13 +79,13 @@ internal class ViewerAdapter(
         holder.image.contentDescription = photo.name
         if (!samePhoto) {
             holder.preview = null
-            holder.image.showBitmap(null)
+            displayPhoto(holder, null)
         }
 
         holder.message.isVisible = false
         if (!highQuality) {
             // Swap back immediately and release the full-size bitmap when leaving HQ.
-            holder.image.showBitmap(holder.preview, preserveZoom = samePhoto)
+            displayPhoto(holder, holder.preview, preserveZoom = samePhoto)
             if (holder.preview != null) {
                 holder.loading.isVisible = false
                 return
@@ -93,8 +104,25 @@ internal class ViewerAdapter(
             if (!highQuality) holder.preview = bitmap
             holder.loading.isVisible = false
             holder.message.isVisible = bitmap == null
-            holder.image.showBitmap(bitmap, preserveZoom = samePhoto)
+            displayPhoto(holder, bitmap, preserveZoom = samePhoto)
         }
+    }
+
+    private fun displayPhoto(holder: PhotoPage, bitmap: Bitmap?, preserveZoom: Boolean = false) {
+        holder.image.showBitmap(bitmap, preserveZoom = preserveZoom)
+        holder.loadedSize = bitmap?.let { Size(it.width, it.height) }
+        publishLoadedSize()
+    }
+
+    private fun publishLoadedSize() {
+        val item = items.getOrNull(selectedPosition)
+        val file = item?.variant(prefersRaw())
+        val dimensions = if (file?.isVideo == true) {
+            playingPage?.takeIf { it.uri == file.uri }?.loadedSize
+        } else {
+            attachedPhotoPages.firstOrNull { it.photo?.uri == file?.uri }?.loadedSize
+        }
+        displayedSize.value = if (file != null && dimensions != null) LoadedMediaSize(file.uri, dimensions) else null
     }
 
     override fun onViewAttachedToWindow(holder: RecyclerView.ViewHolder) {
@@ -102,6 +130,9 @@ internal class ViewerAdapter(
         if (holder is ViewerVideoPage) {
             attachedVideoPages.add(holder)
             updateVideo()
+        } else if (holder is PhotoPage) {
+            attachedPhotoPages.add(holder)
+            publishLoadedSize()
         }
     }
 
@@ -109,6 +140,9 @@ internal class ViewerAdapter(
         if (holder is ViewerVideoPage) {
             attachedVideoPages.remove(holder)
             updateVideo()
+        } else if (holder is PhotoPage) {
+            attachedPhotoPages.remove(holder)
+            publishLoadedSize()
         }
         super.onViewDetachedFromWindow(holder)
     }
@@ -120,7 +154,8 @@ internal class ViewerAdapter(
                 holder.load = null
                 holder.photo = null
                 holder.preview = null
-                holder.image.showBitmap(null)
+                attachedPhotoPages.remove(holder)
+                displayPhoto(holder, null)
             }
             is ViewerVideoPage -> {
                 attachedVideoPages.remove(holder)
@@ -153,10 +188,12 @@ internal class ViewerAdapter(
         } else {
             null
         }
-        if (target === playingPage) return
-        releaseActiveVideo()
-        target?.start(videoState)
-        playingPage = target
+        if (target !== playingPage) {
+            releaseActiveVideo()
+            playingPage = target
+            target?.start(videoState)
+        }
+        publishLoadedSize()
     }
 
     private fun releaseActiveVideo() {
@@ -174,6 +211,7 @@ internal class ViewerAdapter(
         var load: Job? = null
         var photo: MediaDocument? = null
         var preview: Bitmap? = null
+        var loadedSize: Size? = null
         var highQuality = false
     }
 

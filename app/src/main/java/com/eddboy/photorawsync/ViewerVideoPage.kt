@@ -1,6 +1,7 @@
 package com.eddboy.photorawsync
 
 import android.net.Uri
+import android.util.Size
 import android.view.View
 import android.widget.TextView
 import androidx.annotation.OptIn
@@ -10,6 +11,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlaybackException
@@ -23,12 +25,20 @@ internal data class VideoPlaybackState(
 )
 
 @OptIn(UnstableApi::class)
-internal class ViewerVideoPage(view: View, onTap: () -> Unit) : RecyclerView.ViewHolder(view) {
+internal class ViewerVideoPage(
+    view: View,
+    onTap: () -> Unit,
+    private val onSizeChanged: () -> Unit
+) : RecyclerView.ViewHolder(view) {
     var uri: Uri? = null
 
     private val playerView: PlayerView = view.requireViewById(R.id.video_player)
     private val message: TextView = view.requireViewById(R.id.video_error)
     private var player: ExoPlayer? = null
+    private var frameRendered = false
+
+    val loadedSize: Size?
+        get() = if (frameRendered) player?.videoSize?.let { orientedSize(it.width, it.height) } else null
 
     init {
         playerView.setOnClickListener { onTap() }
@@ -52,7 +62,18 @@ internal class ViewerVideoPage(view: View, onTap: () -> Unit) : RecyclerView.Vie
         )
         playback.setHandleAudioBecomingNoisy(true)
         playback.addListener(object : Player.Listener {
+            override fun onRenderedFirstFrame() {
+                frameRendered = true
+                onSizeChanged()
+            }
+
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                onSizeChanged()
+            }
+
             override fun onPlayerError(error: PlaybackException) {
+                frameRendered = false
+                onSizeChanged()
                 val exceedsCapabilities = (error as? ExoPlaybackException)?.rendererFormatSupport ==
                     C.FORMAT_EXCEEDS_CAPABILITIES
                 val unsupported = exceedsCapabilities ||
@@ -78,6 +99,7 @@ internal class ViewerVideoPage(view: View, onTap: () -> Unit) : RecyclerView.Vie
     }
 
     fun release() {
+        frameRendered = false
         playerView.player = null
         playerView.keepScreenOn = false
         player?.release()

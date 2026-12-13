@@ -18,6 +18,7 @@ Production Kotlin files are under `app/src/main/java/com/eddboy/photorawsync/`.
 - `GalleryImages.kt` lists destination media and decodes thumbnails and viewer images off the main thread. `RafPreview.kt` validates and reads the embedded JPEG byte range from a seekable RAF.
 - `GalleryRatings.kt` loads and saves app-local ratings through `GalleryRatingStore.kt`. `RatingFilter.kt` combines type and rating filters for Gallery and the viewer.
 - `ImageViewerActivity.kt` controls the shared media viewer. `ViewerAdapter.kt` binds photo and video pages. `ViewerAction.kt` defines the three-dot button's menu, and `ViewerMenuView.kt` renders it. `ZoomablePhotoView.kt` handles zoom, pan, and the handoff to the pager at the edge of an image.
+- `MediaInfoReader.kt` reads image EXIF and video container metadata off the main thread. `MediaInfoSheet.kt` displays it for the selected viewer file and observes the actual decoded bitmap or video size from `ViewerAdapter`.
 - `ViewerVideoPage.kt` plays destination video URIs with Media3. Only the selected, attached video page starts a player. Leaving that page or stopping the activity releases playback resources.
 - `ImportHistory.kt` manages the SQLite copy journal in `import_history.db`.
 - `SyncSettingsDialog.kt` contains the deleted-files switch and history-clear confirmation. The home and Settings layouts are in `app/src/main/res/layout/`.

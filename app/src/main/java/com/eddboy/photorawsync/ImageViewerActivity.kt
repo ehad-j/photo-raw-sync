@@ -55,6 +55,7 @@ class ImageViewerActivity : AppCompatActivity() {
     private var displayedCulling = emptyMap<Uri, CullingState>()
     private var ratingStars = emptyList<ImageButton>()
     private var rejectionNotice: Snackbar? = null
+    private var infoSheet: MediaInfoSheet? = null
     private var controlsVisible = true
     private var preferRaw = false
     private var pageChanges: ViewPager2.OnPageChangeCallback? = null
@@ -183,6 +184,7 @@ class ImageViewerActivity : AppCompatActivity() {
                     showItem(items, position)
                 }
             }.also(pager::registerOnPageChangeCallback)
+            if (savedInstanceState?.getBoolean(INFO_OPEN) == true) currentVersion?.let(::showMediaInfo)
             launch {
                 ratings.changes.collectLatest {
                     val ratedItems = try {
@@ -200,7 +202,10 @@ class ImageViewerActivity : AppCompatActivity() {
     private fun showItem(items: List<GalleryItem>, position: Int) {
         val item = items[position]
         val version = item.variant(preferRaw)
-        if (currentVersion?.uri != version.uri) viewerMenu.close()
+        if (currentVersion?.uri != version.uri) {
+            viewerMenu.close()
+            infoSheet?.dismiss()
+        }
         currentMedia = version.uri
         currentVersion = version
         currentItem = item
@@ -387,7 +392,28 @@ class ImageViewerActivity : AppCompatActivity() {
         val handoffs = ViewerAction.enabledFor(media).map { action ->
             ViewerMenuView.Option(action.label, action.icon) { runAction(action, media) }
         }
-        viewerMenu.open(listOf(rating) + handoffs)
+        val info = ViewerMenuView.Option(R.string.viewer_view_info, R.drawable.ic_view_info) {
+            showMediaInfo(media)
+        }
+        viewerMenu.open(listOf(rating, info) + handoffs)
+    }
+
+    private fun showMediaInfo(media: MediaDocument) {
+        if (currentVersion?.uri != media.uri || infoSheet != null) return
+        val sheet = MediaInfoSheet(this, media)
+        val adapter = pager.adapter as? ViewerAdapter
+        sheet.setLoadedSize(adapter?.loadedSize?.value)
+        val updates = scope.launch(start = CoroutineStart.LAZY) {
+            launch { sheet.setMetadata(MediaInfoReader(applicationContext).read(media)) }
+            adapter?.loadedSize?.collectLatest(sheet::setLoadedSize)
+        }
+        sheet.setOnDismissListener {
+            updates.cancel()
+            if (infoSheet === sheet) infoSheet = null
+        }
+        infoSheet = sheet
+        sheet.show()
+        updates.start()
     }
 
     private fun runAction(action: ViewerAction, media: MediaDocument) {
@@ -441,6 +467,7 @@ class ImageViewerActivity : AppCompatActivity() {
         outState.putBoolean(CONTROLS_VISIBLE, controlsVisible)
         outState.putBoolean(PREFER_RAW, preferRaw)
         outState.putBoolean(RATING_EDITOR_OPEN, ratingEditorOpen)
+        outState.putBoolean(INFO_OPEN, infoSheet?.isShowing == true)
         outState.putBoolean(HIGH_QUALITY, highQualityPosition != RecyclerView.NO_POSITION)
         (pager.adapter as? ViewerAdapter)?.currentVideoState()?.let { video ->
             outState.putLong(VIDEO_POSITION, video.positionMs)
@@ -449,6 +476,7 @@ class ImageViewerActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        infoSheet?.dismiss()
         pageChanges?.let(pager::unregisterOnPageChangeCallback)
         pager.adapter = null
         rejectionNotice?.dismiss()
@@ -462,6 +490,7 @@ class ImageViewerActivity : AppCompatActivity() {
         private const val RATING_FILTER = "rating_filter"
         private const val REJECTED_ONLY = "rejected_only"
         private const val RATING_EDITOR_OPEN = "rating_editor_open"
+        private const val INFO_OPEN = "media_info_open"
         private const val CURRENT_MEDIA = "current_photo"
         private const val CURRENT_POSITION = "current_position"
         private const val CONTROLS_VISIBLE = "controls_visible"

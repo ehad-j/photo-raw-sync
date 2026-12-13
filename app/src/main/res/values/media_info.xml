@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="viewer_view_info">View info</string>
+    <string name="media_info_title">File info</string>
+    <string name="media_info_format">File format</string>
+    <string name="media_info_camera">Camera</string>
+    <string name="media_info_body">Body</string>
+    <string name="media_info_lens">Lens</string>
+    <string name="media_info_exposure">Exposure</string>
+    <string name="media_info_focal_length">Focal length</string>
+    <string name="media_info_shutter_speed">Shutter speed</string>
+    <string name="media_info_aperture">Aperture</string>
+    <string name="media_info_iso">ISO</string>
+    <string name="media_info_properties">Properties</string>
+    <string name="media_info_original_dimensions">Original dimensions</string>
+    <string name="media_info_loaded_size">Loaded size</string>
+    <string name="media_info_file_size">File size</string>
+    <string name="media_info_date">Date and time</string>
+    <string name="media_info_modified">Modified</string>
+    <string name="media_info_unavailable">Unavailable</string>
+    <string name="media_info_reading">Reading…</string>
+    <string name="media_info_not_loaded">Not loaded</string>
+    <string name="media_info_pixels">%1$d × %2$d px</string>
+    <string name="media_info_mm">%1$s mm</string>
+    <string name="media_info_seconds">%1$s s</string>
+    <string name="media_info_shutter_fraction">1/%1$d s</string>
+    <string name="media_info_f_number">f/%1$s</string>
+</resources>
