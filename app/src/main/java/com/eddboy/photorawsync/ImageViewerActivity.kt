@@ -7,7 +7,8 @@ import android.database.sqlite.SQLiteException
 import android.net.Uri
 import android.os.Bundle
 import android.view.View
-import android.widget.RatingBar
+import android.widget.ImageButton
+import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
@@ -26,6 +27,7 @@ import androidx.recyclerview.widget.RecyclerView
 import androidx.viewpager2.widget.ViewPager2
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.button.MaterialButtonToggleGroup
+import com.google.android.material.snackbar.Snackbar
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -44,10 +46,14 @@ class ImageViewerActivity : AppCompatActivity() {
     private var currentVersion: MediaDocument? = null
     private var currentItem: GalleryItem? = null
     private var ratingEditorOpen = false
-    private var displayedRatings = emptyMap<Uri, Int?>()
+    private var displayedCulling = emptyMap<Uri, CullingState>()
+    private var ratingStars = emptyList<ImageButton>()
+    private val pendingRejections = mutableSetOf<Uri>()
+    private var rejectionNotice: Snackbar? = null
     private var controlsVisible = true
     private var preferRaw = false
     private var pageChanges: ViewPager2.OnPageChangeCallback? = null
+    private val viewerSession by lazy { ViewModelProvider(this)[ViewerSession::class.java] }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -84,18 +90,19 @@ class ImageViewerActivity : AppCompatActivity() {
             return
         }
 
-        ratingEditorOpen = savedInstanceState?.getBoolean(RATING_EDITOR_OPEN) ?: false
+        ratingEditorOpen = savedInstanceState?.getBoolean(RATING_EDITOR_OPEN)
+            ?: intent.getBooleanExtra(REJECTED_ONLY, false)
         showControls(savedInstanceState?.getBoolean(CONTROLS_VISIBLE, true) ?: true)
         preferRaw = savedInstanceState?.getBoolean(PREFER_RAW) ?: false
         val images = GalleryImages(applicationContext)
         val ratings = GalleryRatings.get(applicationContext)
-        val session = ViewModelProvider(this)[ViewerSession::class.java]
         bindRatingEditor(folder, ratings)
         scope.launch {
-            val items = session.items ?: try {
+            val items = viewerSession.items ?: try {
                 val selection = GallerySelection(
                     GalleryFilter.fromName(intent.getStringExtra(FILTER)),
-                    RatingFilter.fromName(intent.getStringExtra(RATING_FILTER))
+                    RatingFilter.fromName(intent.getStringExtra(RATING_FILTER)),
+                    intent.getBooleanExtra(REJECTED_ONLY, false)
                 )
                 val media = images.list(folder)
                 val ratedMedia = try {
@@ -104,7 +111,7 @@ class ImageViewerActivity : AppCompatActivity() {
                     Toast.makeText(this@ImageViewerActivity, R.string.rating_load_failed, Toast.LENGTH_SHORT).show()
                     media
                 }
-                selection.applyTo(ratedMedia, keepOpen = mediaUri).also { session.items = it }
+                selection.applyTo(ratedMedia, keepOpen = mediaUri).also { viewerSession.items = it }
             } catch (_: IOException) {
                 showMessage(R.string.gallery_folder_unavailable)
                 return@launch
@@ -174,7 +181,7 @@ class ImageViewerActivity : AppCompatActivity() {
                     } catch (_: SQLiteException) {
                         return@collectLatest
                     }
-                    displayedRatings = ratedItems.associate { it.primary.uri to it.rating }
+                    displayedCulling = ratedItems.associate { it.primary.uri to it.cullingState }
                     showRatingControls()
                 }
             }
@@ -196,12 +203,19 @@ class ImageViewerActivity : AppCompatActivity() {
     private fun bindRatingEditor(folder: Uri, ratings: GalleryRatings) {
         findViewById<View>(R.id.viewer_rating_previous).setOnClickListener { moveRatingPage(-1) }
         findViewById<View>(R.id.viewer_rating_next).setOnClickListener { moveRatingPage(1) }
-        findViewById<RatingBar>(R.id.viewer_stars).setOnRatingBarChangeListener { _, rating, fromUser ->
-            if (fromUser && rating >= 1) saveRating(folder, ratings, rating.toInt())
+        val stars = findViewById<LinearLayout>(R.id.viewer_stars)
+        ratingStars = (1..5).map { rating ->
+            (layoutInflater.inflate(R.layout.item_rating_star, stars, false) as ImageButton).apply {
+                setOnClickListener {
+                    currentItem?.let { item -> saveRating(folder, ratings, item, rating) }
+                }
+                stars.addView(this)
+            }
         }
-        findViewById<View>(R.id.viewer_clear_rating).setOnClickListener {
-            saveRating(folder, ratings, null)
+        findViewById<View>(R.id.viewer_reject).setOnClickListener {
+            currentItem?.let { item -> setRejected(folder, ratings, item, !cullingState(item).rejected) }
         }
+        showRatingControls()
     }
 
     private fun moveRatingPage(offset: Int) {
@@ -211,9 +225,8 @@ class ImageViewerActivity : AppCompatActivity() {
         }
     }
 
-    private fun saveRating(folder: Uri, ratings: GalleryRatings, stars: Int?) {
-        val item = currentItem ?: return
-        val save = ratings.set(folder, item, stars)
+    private fun saveRating(folder: Uri, ratings: GalleryRatings, item: GalleryItem, stars: Int) {
+        val save = ratings.toggleRating(folder, item, stars)
         scope.launch {
             try {
                 save.await()
@@ -224,13 +237,63 @@ class ImageViewerActivity : AppCompatActivity() {
         }
     }
 
+    private fun setRejected(folder: Uri, ratings: GalleryRatings, item: GalleryItem, rejected: Boolean) {
+        val uri = item.primary.uri
+        if (!pendingRejections.add(uri)) return
+        showRatingControls()
+        val save = ratings.setRejected(folder, item, rejected)
+        scope.launch {
+            try {
+                val state = save.await()
+                displayedCulling = displayedCulling + (uri to state)
+                if (rejected) {
+                    if (currentItem?.primary?.uri == uri) advancePastRejected()
+                    rejectionNotice?.dismiss()
+                    rejectionNotice = Snackbar.make(pager, R.string.cull_marked_rejected, Snackbar.LENGTH_LONG)
+                        .setAction(R.string.cull_undo) { setRejected(folder, ratings, item, false) }
+                        .apply {
+                            val editor = findViewById<View>(R.id.viewer_rating_editor)
+                            if (editor.isVisible) setAnchorView(editor)
+                            show()
+                        }
+                }
+            } catch (_: SQLiteException) {
+                Toast.makeText(this@ImageViewerActivity, R.string.cull_save_failed, Toast.LENGTH_SHORT).show()
+            } finally {
+                pendingRejections.remove(uri)
+                showRatingControls()
+            }
+        }
+    }
+
+    private fun advancePastRejected() {
+        val items = viewerSession.items.orEmpty()
+        val next = (pager.currentItem + 1 until items.size).firstOrNull { !cullingState(items[it]).rejected }
+        if (next != null) pager.setCurrentItem(next, false)
+    }
+
+    private fun cullingState(item: GalleryItem): CullingState =
+        displayedCulling.getOrDefault(item.primary.uri, item.cullingState)
+
     private fun showRatingControls() {
         val item = currentItem
-        val stars = item?.let { displayedRatings.getOrDefault(it.primary.uri, it.rating) }
+        val state = item?.let(::cullingState) ?: CullingState()
+        val stars = state.stars
         val edit = item != null && controlsVisible && !viewerMenu.isShowing()
         findViewById<View>(R.id.viewer_rating_editor).isVisible = edit && ratingEditorOpen
-        findViewById<RatingBar>(R.id.viewer_stars).rating = (stars ?: 0).toFloat()
-        findViewById<View>(R.id.viewer_clear_rating).isEnabled = stars != null
+        ratingStars.forEachIndexed { index, button ->
+            val rating = index + 1
+            button.setImageResource(
+                if (rating <= (stars ?: 0)) R.drawable.ic_rating_star_filled else R.drawable.ic_rating_star
+            )
+            button.isSelected = rating == stars
+            val label = ratingDescription(this, rating)
+            button.contentDescription = if (button.isSelected) getString(R.string.rating_clear_selected, label) else label
+        }
+        findViewById<MaterialButton>(R.id.viewer_reject).apply {
+            setText(if (state.rejected) R.string.cull_restore else R.string.cull_reject)
+            isEnabled = item != null && item.primary.uri !in pendingRejections
+        }
         findViewById<View>(R.id.viewer_rating_previous).isEnabled = pager.currentItem > 0
         val lastPage = (pager.adapter?.itemCount ?: 0) - 1
         findViewById<View>(R.id.viewer_rating_next).isEnabled = pager.currentItem < lastPage
@@ -341,6 +404,7 @@ class ImageViewerActivity : AppCompatActivity() {
     override fun onDestroy() {
         pageChanges?.let(pager::unregisterOnPageChangeCallback)
         pager.adapter = null
+        rejectionNotice?.dismiss()
         scope.cancel()
         super.onDestroy()
     }
@@ -349,6 +413,7 @@ class ImageViewerActivity : AppCompatActivity() {
         private const val FOLDER = "destination_folder"
         private const val FILTER = "gallery_filter"
         private const val RATING_FILTER = "rating_filter"
+        private const val REJECTED_ONLY = "rejected_only"
         private const val RATING_EDITOR_OPEN = "rating_editor_open"
         private const val CURRENT_MEDIA = "current_photo"
         private const val CONTROLS_VISIBLE = "controls_visible"
@@ -362,6 +427,7 @@ class ImageViewerActivity : AppCompatActivity() {
                 .putExtra(FOLDER, folder)
                 .putExtra(FILTER, selection.media.name)
                 .putExtra(RATING_FILTER, selection.rating.name)
+                .putExtra(REJECTED_ONLY, selection.rejectedOnly)
                 .setData(media)
     }
 }

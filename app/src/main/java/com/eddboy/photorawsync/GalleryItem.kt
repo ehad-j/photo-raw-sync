@@ -6,8 +6,11 @@ import java.util.Locale
 internal data class GalleryItem(
     val primary: MediaDocument,
     val rawAlternative: MediaDocument? = null,
-    val rating: Int? = null
+    val rating: Int? = null,
+    val rejected: Boolean = false
 ) {
+    val cullingState: CullingState get() = CullingState(rating, rejected)
+
     val files: List<MediaDocument>
         get() = listOfNotNull(primary, rawAlternative)
 

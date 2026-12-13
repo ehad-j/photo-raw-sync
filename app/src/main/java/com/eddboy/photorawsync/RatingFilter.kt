@@ -19,11 +19,13 @@ internal enum class RatingFilter(val stars: Int? = null) {
 
 internal data class GallerySelection(
     val media: GalleryFilter = GalleryFilter.ALL,
-    val rating: RatingFilter = RatingFilter.ALL
+    val rating: RatingFilter = RatingFilter.ALL,
+    val rejectedOnly: Boolean = false
 ) {
     fun applyTo(items: List<GalleryItem>, keepOpen: Uri? = null): List<GalleryItem> =
         items.filter {
-            (media.matches(it) && (rating == RatingFilter.ALL || it.rating == rating.stars)) ||
+            (it.rejected == rejectedOnly && media.matches(it) &&
+                (rating == RatingFilter.ALL || it.rating == rating.stars)) ||
                 (keepOpen != null && it.contains(keepOpen))
         }
 }

@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <item name="gallery_rating_filter" type="id" />
+    <item name="gallery_rejected_filter" type="id" />
     <dimen name="rating_filter_icon">18dp</dimen>
     <string name="rating_filter">Rating</string>
     <string name="rating_filter_selected">Rating: %1$s</string>
@@ -8,10 +9,16 @@
     <string name="rating_badge">★ %1$d</string>
     <string name="rating_show_editor">Show rating</string>
     <string name="rating_hide_editor">Hide rating</string>
-    <string name="rating_editor_description">Rating out of five stars</string>
+    <string name="rating_clear_selected">Clear rating (%1$s)</string>
     <string name="rating_previous_item">Previous item</string>
     <string name="rating_next_item">Next item</string>
-    <string name="rating_clear">Clear rating</string>
+    <string name="cull_reject">Reject</string>
+    <string name="cull_restore">Restore</string>
+    <string name="cull_undo">Undo</string>
+    <string name="cull_marked_rejected">Marked as rejected</string>
+    <string name="cull_rejected">Rejected</string>
+    <string name="cull_empty_rejected">No rejected items match this view.</string>
+    <string name="cull_save_failed">Couldn’t save the culling decision. Try again.</string>
     <string name="rating_save_failed">Couldn’t save the rating. Try again.</string>
     <string name="rating_load_failed">Couldn’t load ratings.</string>
     <string name="rating_no_matches">No items match these filters.</string>

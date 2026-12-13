@@ -31,15 +31,25 @@ internal class GalleryRatings(context: Context) {
     suspend fun applyTo(folder: Uri, items: List<GalleryItem>): List<GalleryItem> = withContext(disk) {
         val recordsByUri = database.read(folder).groupBy(RatedDocument::uri)
         items.map { item ->
-            val stars = item.files.mapNotNull { file ->
+            val state = item.files.mapNotNull { file ->
                 recordsByUri[file.uri.toString()]?.firstOrNull { it.matches(file) }
-            }.maxByOrNull(RatedDocument::ratingId)?.stars
-            if (item.rating == stars) item else item.copy(rating = stars)
+            }.cullingState()
+            if (item.cullingState == state) item else item.copy(rating = state.stars, rejected = state.rejected)
         }
     }
 
-    fun set(folder: Uri, item: GalleryItem, stars: Int?): Deferred<Unit> = scope.async {
-        val saved = database.set(folder, item.files, stars)
+    fun toggleRating(folder: Uri, item: GalleryItem, stars: Int): Deferred<CullingState> =
+        update(folder, item) { state -> state.copy(stars = stars.takeUnless { it == state.stars }) }
+
+    fun setRejected(folder: Uri, item: GalleryItem, rejected: Boolean): Deferred<CullingState> =
+        update(folder, item) { it.copy(rejected = rejected) }
+
+    private fun update(
+        folder: Uri,
+        item: GalleryItem,
+        transform: (CullingState) -> CullingState
+    ): Deferred<CullingState> = scope.async {
+        val saved = database.update(folder, item.files, transform)
         revision.update { it + 1 }
         if (saved.any { it.digest == null }) {
             scope.launch(Dispatchers.IO) {
@@ -52,13 +62,14 @@ internal class GalleryRatings(context: Context) {
                         }
                     }
                 } catch (_: SQLiteException) {
-                    // The rating is saved. Indexing can retry when this folder opens again.
+                    // The decision is saved. Indexing can retry when this folder opens again.
                 }
             }
         }
+        saved.firstOrNull()?.state ?: CullingState()
     }
 
-    /** Reconcile only rated files and unmatched candidates with a matching byte count. */
+    /** Reconcile saved culling decisions and unmatched candidates with a matching byte count. */
     suspend fun reconcile(folder: Uri, items: List<GalleryItem>) = withContext(Dispatchers.IO) {
         hashing.withLock {
             val files = items.flatMap(GalleryItem::files)

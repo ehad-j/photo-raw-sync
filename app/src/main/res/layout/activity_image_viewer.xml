@@ -189,17 +189,11 @@
                 app:srcCompat="@drawable/ic_back"
                 app:tint="?android:attr/textColorSecondary" />
 
-            <androidx.appcompat.widget.AppCompatRatingBar
+            <LinearLayout
                 android:id="@+id/viewer_stars"
-                style="@style/Widget.AppCompat.RatingBar.Indicator"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:contentDescription="@string/rating_editor_description"
-                android:isIndicator="false"
-                android:minHeight="48dp"
-                android:numStars="5"
-                android:saveEnabled="false"
-                android:stepSize="1" />
+                android:orientation="horizontal" />
 
             <androidx.appcompat.widget.AppCompatImageButton
                 android:id="@+id/viewer_rating_next"
@@ -213,10 +207,10 @@
         </LinearLayout>
 
         <com.google.android.material.button.MaterialButton
-            android:id="@+id/viewer_clear_rating"
+            android:id="@+id/viewer_reject"
             style="@style/Widget.Material3.Button.TextButton"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="@string/rating_clear" />
+            android:text="@string/cull_reject" />
     </LinearLayout>
 </LinearLayout>

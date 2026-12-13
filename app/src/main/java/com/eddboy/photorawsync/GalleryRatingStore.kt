@@ -7,9 +7,11 @@ import android.database.sqlite.SQLiteOpenHelper
 import android.net.Uri
 import androidx.core.database.sqlite.transaction
 
+internal data class CullingState(val stars: Int? = null, val rejected: Boolean = false)
+
 internal data class RatedDocument(
     val ratingId: Long,
-    val stars: Int,
+    val state: CullingState,
     val uri: String,
     val size: Long?,
     val modified: Long,
@@ -20,7 +22,7 @@ internal data class RatedDocument(
 }
 
 internal class GalleryRatingStore(context: Context) :
-    SQLiteOpenHelper(context, "media_ratings.db", null, 1) {
+    SQLiteOpenHelper(context, "media_ratings.db", null, 2) {
 
     override fun onConfigure(db: SQLiteDatabase) {
         db.setForeignKeyConstraintsEnabled(true)
@@ -32,7 +34,8 @@ internal class GalleryRatingStore(context: Context) :
             CREATE TABLE ratings (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 folder TEXT NOT NULL,
-                stars INTEGER NOT NULL CHECK (stars BETWEEN 1 AND 5)
+                stars INTEGER CHECK (stars BETWEEN 1 AND 5),
+                rejected INTEGER NOT NULL DEFAULT 0 CHECK (rejected IN (0, 1))
             )
             """.trimIndent()
         )
@@ -51,11 +54,24 @@ internal class GalleryRatingStore(context: Context) :
         )
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion == 1) {
+            // Rebuild both tables because the original stars column cannot store unrated rejects.
+            db.execSQL("CREATE TEMP TABLE ratings_v1 AS SELECT id, folder, stars FROM ratings")
+            db.execSQL("CREATE TEMP TABLE rated_documents_v1 AS SELECT * FROM rated_documents")
+            db.execSQL("DROP TABLE rated_documents")
+            db.execSQL("DROP TABLE ratings")
+            onCreate(db)
+            db.execSQL("INSERT INTO ratings (id, folder, stars) SELECT id, folder, stars FROM ratings_v1")
+            db.execSQL("INSERT INTO rated_documents SELECT * FROM rated_documents_v1")
+            db.execSQL("DROP TABLE rated_documents_v1")
+            db.execSQL("DROP TABLE ratings_v1")
+        }
+    }
 
     fun read(folder: Uri): List<RatedDocument> = readableDatabase.rawQuery(
         """
-        SELECT ratings.id, ratings.stars, rated_documents.uri, size, modified, digest
+        SELECT ratings.id, ratings.stars, ratings.rejected, rated_documents.uri, size, modified, digest
         FROM ratings JOIN rated_documents ON rated_documents.rating_id = ratings.id
         WHERE ratings.folder = ?
         ORDER BY ratings.id DESC
@@ -66,34 +82,42 @@ internal class GalleryRatingStore(context: Context) :
             while (cursor.moveToNext()) {
                 add(
                     RatedDocument(
-                        cursor.getLong(0), cursor.getInt(1), cursor.getString(2),
-                        if (cursor.isNull(3)) null else cursor.getLong(3),
-                        cursor.getLong(4), cursor.getString(5)
+                        cursor.getLong(0),
+                        CullingState(if (cursor.isNull(1)) null else cursor.getInt(1), cursor.getInt(2) != 0),
+                        cursor.getString(3),
+                        if (cursor.isNull(4)) null else cursor.getLong(4),
+                        cursor.getLong(5), cursor.getString(6)
                     )
                 )
             }
         }
     }
 
-    fun set(folder: Uri, files: List<MediaDocument>, stars: Int?): List<RatedDocument> =
+    fun update(
+        folder: Uri,
+        files: List<MediaDocument>,
+        transform: (CullingState) -> CullingState
+    ): List<RatedDocument> =
         writableDatabase.transaction {
-            require(stars == null || stars in 1..5)
             val records = read(folder)
-            val ids = records.filter { record -> files.any(record::matches) }
-                .mapTo(mutableSetOf(), RatedDocument::ratingId)
-            val saved = if (stars == null) emptyList() else {
+            val matches = records.filter { record -> files.any(record::matches) }
+            val state = transform(matches.cullingState())
+            require(state.stars == null || state.stars in 1..5)
+            val ids = matches.mapTo(mutableSetOf(), RatedDocument::ratingId)
+            val saved = if (state.stars == null && !state.rejected) emptyList() else {
                 val ratingId = insertOrThrow("ratings", null, ContentValues().apply {
                     put("folder", folder.toString())
-                    put("stars", stars)
+                    put("stars", state.stars)
+                    put("rejected", state.rejected)
                 })
                 // Keep both variants attached when one is temporarily absent.
                 val previous = records.filter { it.ratingId in ids }.distinctBy { it.uri }
                 val current = files.map { file ->
                     val digest = records.firstOrNull { it.digest != null && it.matches(file) }?.digest
-                    file.record(ratingId, stars, digest)
+                    file.record(ratingId, state, digest)
                 }
                 val all = current + previous.filter { old -> current.none { it.uri == old.uri } }
-                    .map { it.copy(ratingId = ratingId, stars = stars) }
+                    .map { it.copy(ratingId = ratingId, state = state) }
                 all.forEach { writeDocument(it) }
                 current
             }
@@ -116,7 +140,7 @@ internal class GalleryRatingStore(context: Context) :
             var changed = false
             for ((old, file) in additions) {
                 if (old !in records || records.any { it.matches(file) }) continue
-                val replacement = file.record(old.ratingId, old.stars, old.digest.takeIf { renamed })
+                val replacement = file.record(old.ratingId, old.state, old.digest.takeIf { renamed })
                 writeDocument(replacement)
                 if (renamed && replacement.uri != old.uri) {
                     delete("rated_documents", "rating_id = ? AND uri = ?", arrayOf(old.ratingId.toString(), old.uri))
@@ -128,8 +152,8 @@ internal class GalleryRatingStore(context: Context) :
             changed
         }
 
-    private fun MediaDocument.record(id: Long, stars: Int, digest: String?) =
-        RatedDocument(id, stars, uri.toString(), size, modified, digest)
+    private fun MediaDocument.record(id: Long, state: CullingState, digest: String?) =
+        RatedDocument(id, state, uri.toString(), size, modified, digest)
 
     private fun SQLiteDatabase.writeDocument(record: RatedDocument) {
         insertWithOnConflict("rated_documents", null, ContentValues().apply {
@@ -141,3 +165,8 @@ internal class GalleryRatingStore(context: Context) :
         }, SQLiteDatabase.CONFLICT_REPLACE).also { check(it != -1L) }
     }
 }
+
+internal fun List<RatedDocument>.cullingState(): CullingState = CullingState(
+    stars = maxByOrNull(RatedDocument::ratingId)?.state?.stars,
+    rejected = any { it.state.rejected }
+)

@@ -240,7 +240,7 @@ class MediaImporterTest {
         val images = GalleryImages(context)
         val ratings = GalleryRatings(context)
         val single = images.list(destination).single()
-        ratings.set(destination, single, 4).await()
+        ratings.toggleRating(destination, single, 4).await()
 
         phone.resolve("photo.raf").writeText("raw bytes")
         val pair = images.list(destination).single()
@@ -253,7 +253,7 @@ class MediaImporterTest {
         assertTrue(jpg.delete())
         val raw = images.list(destination).single()
         assertEquals(4, ratings.applyTo(destination, listOf(raw)).single().rating)
-        ratings.set(destination, raw, null).await()
+        ratings.toggleRating(destination, raw, 4).await()
         assertEquals(null, ratings.applyTo(destination, listOf(raw)).single().rating)
         GalleryRatingStore(context).use { assertTrue(it.read(destination).isEmpty()) }
     }
@@ -268,7 +268,7 @@ class MediaImporterTest {
         val images = GalleryImages(context)
         val ratings = GalleryRatings(context)
         val items = images.list(destination)
-        ratings.set(destination, items.single(), 5).await()
+        ratings.toggleRating(destination, items.single(), 5).await()
         ratings.reconcile(destination, items)
 
         assertTrue(original.renameTo(phone.resolve("renamed.mp4")))
@@ -298,8 +298,8 @@ class MediaImporterTest {
         val opened = unratedVideos.applyTo(ratings.applyTo(destination, items))
         assertEquals(setOf(clip, second), opened.toSet())
 
-        val earlier = ratings.set(destination, clip, 1)
-        ratings.set(destination, clip, 4).await()
+        val earlier = ratings.toggleRating(destination, clip, 1)
+        ratings.toggleRating(destination, clip, 4).await()
         earlier.await()
         val updated = ratings.applyTo(destination, items)
         assertEquals(listOf(second), unratedVideos.applyTo(updated))
@@ -309,6 +309,64 @@ class MediaImporterTest {
         assertTrue(GallerySelection(GalleryFilter.PHOTOS, RatingFilter.FOUR).applyTo(updated).isEmpty())
         assertEquals(opened.map { it.primary.uri }, unratedVideos.applyTo(updated, keepOpen = clip.primary.uri)
             .map { it.primary.uri })
+    }
+
+    @Test
+    fun rejectingAPairHidesItFromTheGalleryAndKeepsItsRatingUntilTheStarIsTappedAgain() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val phone = files.newFolder("culled-phone")
+        phone.resolve("photo.jpg").writeText("jpeg bytes")
+        phone.resolve("photo.raf").writeText("raw bytes")
+        registerTestDocuments(context)
+        val destination = DocumentsContract.buildTreeDocumentUri(AUTHORITY, phone.name)
+        val items = GalleryImages(context).list(destination)
+        val pair = items.single()
+        val ratings = GalleryRatings(context)
+
+        ratings.toggleRating(destination, pair, 5).await()
+        ratings.setRejected(destination, pair, true).await()
+        val rejected = GalleryRatings(context).applyTo(destination, items)
+        assertEquals(CullingState(stars = 5, rejected = true), rejected.single().cullingState)
+        assertTrue(GallerySelection().applyTo(rejected).isEmpty())
+        assertEquals(rejected, GallerySelection(rejectedOnly = true).applyTo(rejected))
+
+        ratings.toggleRating(destination, GalleryItem(requireNotNull(pair.rawAlternative)), 5).await()
+        assertEquals(CullingState(rejected = true), ratings.applyTo(destination, items).single().cullingState)
+
+        ratings.setRejected(destination, pair, false).await()
+        val restored = ratings.applyTo(destination, items)
+        assertEquals(items, GallerySelection().applyTo(restored))
+        assertTrue(GallerySelection(rejectedOnly = true).applyTo(restored).isEmpty())
+        assertEquals(setOf("photo.jpg", "photo.raf"), phone.list()!!.toSet())
+    }
+
+    @Test
+    fun migratingRatingsPreservesStarsAndDocumentAliases() {
+        val context = RuntimeEnvironment.getApplication()
+        val destination = DocumentsContract.buildTreeDocumentUri(AUTHORITY, "v1-ratings")
+        context.openOrCreateDatabase("media_ratings.db", Context.MODE_PRIVATE, null).use { db ->
+            db.execSQL("CREATE TABLE ratings (id INTEGER PRIMARY KEY, folder TEXT NOT NULL, stars INTEGER NOT NULL)")
+            db.execSQL(
+                """
+                CREATE TABLE rated_documents (
+                    rating_id INTEGER NOT NULL REFERENCES ratings(id) ON DELETE CASCADE,
+                    uri TEXT NOT NULL, size INTEGER, modified INTEGER NOT NULL, digest TEXT,
+                    PRIMARY KEY (rating_id, uri)
+                )
+                """.trimIndent()
+            )
+            db.execSQL("INSERT INTO ratings VALUES (12, ?, 4)", arrayOf(destination.toString()))
+            db.execSQL("INSERT INTO rated_documents VALUES (12, 'old.jpg', 15, 20, 'fingerprint')")
+            db.version = 1
+        }
+
+        GalleryRatingStore(context).use { store ->
+            val record = store.read(destination).single()
+            assertEquals(12L, record.ratingId)
+            assertEquals(CullingState(stars = 4), record.state)
+            assertEquals("old.jpg", record.uri)
+            assertEquals("fingerprint", record.digest)
+        }
     }
 
     private fun registerTestDocuments(context: Context) {

@@ -61,6 +61,6 @@ Run the Gradle wrapper from the project root. Use `.\gradlew.bat` on Windows. Th
 
 ## Media ratings
 
-Ratings are stored per destination in `media_ratings.db`. A JPEG/RAW pair shares a rating. The app records content digests for rated documents in the background to recover unambiguous renames. The viewer keeps its swipe list stable during edits and across configuration changes, while Gallery uses the current ratings to apply filters.
+Ratings are stored per destination in `media_ratings.db`. A JPEG/RAW pair shares a rating. The app records content digests for rated documents in the background to recover unambiguous renames. The viewer keeps its swipe list stable during edits and across configuration changes, while Gallery uses the current ratings to apply filters. Rejection shares that identity and is independent of the star value. Gallery’s Rejected filter switches between active and rejected items. Rejecting advances to the next eligible page and offers Undo.
 
 Rendering RAW sensor data at full resolution is deferred. RAF HQ currently displays the camera-rendered embedded JPEG, including its Film Simulation. LibRaw is a candidate for sensor decoding. A future implementation should verify camera and compression coverage, render time, and peak memory on a physical device.

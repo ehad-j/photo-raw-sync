@@ -48,7 +48,8 @@ class GalleryFragment : Fragment(R.layout.screen_gallery) {
         super.onCreate(savedInstanceState)
         selection = GallerySelection(
             GalleryFilter.fromName(savedInstanceState?.getString(SELECTED_FILTER)),
-            RatingFilter.fromName(savedInstanceState?.getString(SELECTED_RATING_FILTER))
+            RatingFilter.fromName(savedInstanceState?.getString(SELECTED_RATING_FILTER)),
+            savedInstanceState?.getBoolean(REJECTED_ONLY) ?: false
         )
     }
 
@@ -102,6 +103,18 @@ class GalleryFragment : Fragment(R.layout.screen_gallery) {
             }
         }
         bindRatingFilter(row, grid)
+        (layoutInflater.inflate(R.layout.item_gallery_filter, row, false) as MaterialButton).apply {
+            id = R.id.gallery_rejected_filter
+            setText(R.string.cull_rejected)
+            isChecked = selection.rejectedOnly
+            setOnClickListener {
+                selection = selection.copy(rejectedOnly = !selection.rejectedOnly)
+                isChecked = selection.rejectedOnly
+                renderItems()
+                grid.scrollToPosition(0)
+            }
+            row.addView(this)
+        }
     }
 
     private fun bindRatingFilter(row: LinearLayout, grid: RecyclerView) {
@@ -144,6 +157,7 @@ class GalleryFragment : Fragment(R.layout.screen_gallery) {
         super.onSaveInstanceState(outState)
         outState.putString(SELECTED_FILTER, selection.media.name)
         outState.putString(SELECTED_RATING_FILTER, selection.rating.name)
+        outState.putBoolean(REJECTED_ONLY, selection.rejectedOnly)
     }
 
     override fun onResume() {
@@ -232,10 +246,10 @@ class GalleryFragment : Fragment(R.layout.screen_gallery) {
         requireNotNull(adapter).submitList(items.orEmpty())
         requireView().requireViewById<RecyclerView>(R.id.gallery_grid).isVisible = !items.isNullOrEmpty()
         if (items != null) {
-            val emptyMessage = if (selection.rating == RatingFilter.ALL) {
-                selection.media.emptyMessage
-            } else {
-                R.string.rating_no_matches
+            val emptyMessage = when {
+                selection.rating != RatingFilter.ALL -> R.string.rating_no_matches
+                selection.rejectedOnly -> R.string.cull_empty_rejected
+                else -> selection.media.emptyMessage
             }
             showStatus(if (items.isEmpty()) emptyMessage else null)
         }
@@ -255,6 +269,7 @@ class GalleryFragment : Fragment(R.layout.screen_gallery) {
     companion object {
         private const val SELECTED_FILTER = "selected_gallery_filter"
         private const val SELECTED_RATING_FILTER = "selected_rating_filter"
+        private const val REJECTED_ONLY = "rejected_only"
     }
 }
 
