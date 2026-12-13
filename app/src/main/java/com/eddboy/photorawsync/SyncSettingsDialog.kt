@@ -3,6 +3,7 @@ package com.eddboy.photorawsync
 import android.app.Dialog
 import android.os.Bundle
 import android.view.LayoutInflater
+import android.view.View
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.TextView
 import androidx.core.view.isVisible
@@ -22,9 +23,12 @@ class SyncSettingsDialog : DialogFragment() {
         val model = ViewModelProvider(requireActivity())[SyncViewModel::class.java]
         val builder = MaterialAlertDialogBuilder(requireContext())
         val content = LayoutInflater.from(builder.context).inflate(R.layout.dialog_sync_settings, null)
-        content.findViewById<MaterialSwitch>(R.id.skip_deleted_files).apply {
+        val skipDeleted = content.findViewById<MaterialSwitch>(R.id.skip_deleted_files).apply {
             isChecked = model.skipDeletedFiles
             setOnCheckedChangeListener { _, checked -> model.skipDeletedFiles = checked }
+        }
+        content.findViewById<View>(R.id.skip_deleted_setting).setOnClickListener {
+            skipDeleted.performClick()
         }
         content.findViewById<MaterialButton>(R.id.clear_deleted_history).setOnClickListener {
             if (childFragmentManager.findFragmentByTag(ClearDeletedHistoryDialog.TAG) == null) {

@@ -13,29 +13,49 @@
         android:paddingBottom="8dp">
 
         <LinearLayout
+            android:id="@+id/skip_deleted_setting"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:background="@drawable/metadata_group_background"
-            android:orientation="vertical"
+            android:baselineAligned="false"
+            android:focusable="false"
+            android:gravity="center_vertical"
+            android:importantForAccessibility="no"
+            android:orientation="horizontal"
             android:padding="12dp">
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:importantForAccessibility="no"
+                    android:text="@string/settings_skip_deleted"
+                    android:textAppearance="?attr/textAppearanceTitleMedium"
+                    android:textColor="?attr/colorOnSurface" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:accessibilityTraversalAfter="@id/skip_deleted_files"
+                    android:text="@string/settings_skip_deleted_summary"
+                    android:textAppearance="?attr/textAppearanceBodyMedium"
+                    android:textColor="?attr/colorOnSurfaceVariant" />
+            </LinearLayout>
 
             <com.google.android.material.materialswitch.MaterialSwitch
                 android:id="@+id/skip_deleted_files"
-                android:layout_width="match_parent"
+                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:gravity="start|center_vertical"
-                android:minHeight="48dp"
-                android:text="@string/settings_skip_deleted"
-                android:textAppearance="?attr/textAppearanceTitleMedium"
-                android:textColor="?attr/colorOnSurface"
-                app:switchPadding="8dp" />
-
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="@string/settings_skip_deleted_summary"
-                android:textAppearance="?attr/textAppearanceBodyMedium"
-                android:textColor="?attr/colorOnSurfaceVariant" />
+                android:layout_marginStart="8dp"
+                android:contentDescription="@string/settings_skip_deleted"
+                android:gravity="center_vertical"
+                android:minHeight="48dp" />
         </LinearLayout>
 
         <com.google.android.material.button.MaterialButton
