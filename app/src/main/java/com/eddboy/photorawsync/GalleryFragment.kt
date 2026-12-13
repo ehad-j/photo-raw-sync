@@ -1,6 +1,7 @@
 package com.eddboy.photorawsync
 
 import android.content.Context
+import android.content.res.ColorStateList
 import android.database.sqlite.SQLiteException
 import android.net.Uri
 import android.os.Bundle
@@ -363,7 +364,10 @@ class GalleryFragment : Fragment(R.layout.screen_gallery) {
             .setPositiveButton(R.string.cull_delete_permanently) { _, _ -> deleteRejected(folder.uri, items) }
             .show().also { dialog ->
                 dialog.getButton(AlertDialog.BUTTON_POSITIVE).apply {
-                    setTextColor(MaterialColors.getColor(this, com.google.android.material.R.attr.colorError))
+                    backgroundTintList = ColorStateList.valueOf(
+                        MaterialColors.getColor(this, com.google.android.material.R.attr.colorError)
+                    )
+                    setTextColor(MaterialColors.getColor(this, com.google.android.material.R.attr.colorOnError))
                 }
             }
     }
