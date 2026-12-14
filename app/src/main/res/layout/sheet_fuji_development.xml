@@ -47,7 +47,7 @@
                 style="@style/Widget.Material3.TextInputLayout.OutlinedBox.ExposedDropdownMenu"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:hint="@string/fuji_film_simulation">
+                android:hint="@string/fuji_recipe">
 
                 <com.google.android.material.textfield.MaterialAutoCompleteTextView
                     android:id="@+id/fuji_look"
@@ -73,16 +73,13 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:minHeight="48dp"
-                android:text="@string/fuji_refresh_recipes" />
+                android:text="@string/fuji_refresh_settings" />
 
-            <TextView
-                android:id="@+id/fuji_recipe_detail"
+            <LinearLayout
+                android:id="@+id/fuji_adjustments"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:accessibilityLiveRegion="polite"
-                android:textAppearance="?attr/textAppearanceBodyMedium"
-                android:textColor="?attr/colorOnSurfaceVariant"
-                android:visibility="gone" />
+                android:orientation="vertical" />
         </LinearLayout>
     </ScrollView>
 

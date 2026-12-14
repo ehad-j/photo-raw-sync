@@ -146,6 +146,57 @@ class FujiRawConversionTest {
     }
 
     @Test
+    fun matchesOnlyOneNamedRecipeUsingTheRecordedWhiteBalance() {
+        val makerNote = le(38).apply {
+            put("FUJIFILM".toByteArray(Charsets.US_ASCII))
+            putInt(12)
+            putShort(2)
+            putShort(0x1002)
+            putShort(3)
+            putInt(1)
+            putInt(0xff0)
+            putShort(0x1005)
+            putShort(3)
+            putInt(1)
+            putInt(4900)
+        }.array()
+        val profile = FujiAsShotProfile(
+            cells = mapOf(8 to 5, 11 to 1, 12 to 0, 15 to 0, 16 to -10),
+            recordedWhiteBalance = fujiRecordedWhiteBalance(makerNote)
+        )
+        val recipe = FujiCameraRecipe(3, "Recipe", mapOf(
+            FujiRecipeField.FILM_SIMULATION to 5,
+            FujiRecipeField.WHITE_BALANCE to 0x8007,
+            FujiRecipeField.COLOR_TEMPERATURE to 4900,
+            FujiRecipeField.HIGHLIGHT_TONE to -10
+        ))
+
+        assertEquals(recipe, profile.matchingRecipe(listOf(recipe)))
+        assertEquals(null, profile.matchingRecipe(listOf(recipe, recipe.copy(slot = 4))))
+        assertEquals(null, profile.copy(recordedWhiteBalance = emptyMap()).matchingRecipe(listOf(recipe)))
+        assertEquals(emptyMap<Int, Int>(), fujiRecordedWhiteBalance(makerNote.copyOf(20)))
+    }
+
+    @Test
+    fun changesOutputAndExposureWithoutReplacingCapturedWhiteBalance() {
+        val profile = FujiAsShotProfile(
+            mapOf(3 to 7, 4 to 2, 5 to 0, 8 to 5, 11 to 1, 12 to 0, 15 to 0),
+            mapOf(12 to 0x8007, 15 to 4900)
+        )
+        val outputEdits = mapOf(3 to 4, 4 to 3, 5 to 333)
+        assertEquals(outputEdits, profile.changedCells(outputEdits))
+        val base = cameraProfile()
+        val expected = base.copyOf().apply {
+            val bytes = littleEndian()
+            bytes.putInt(0x1fd + 2 * Int.SIZE_BYTES, 7)
+            outputEdits.forEach { (cell, value) -> bytes.putInt(0x1fd + cell * Int.SIZE_BYTES, value) }
+        }
+        assertArrayEquals(expected, editFujiConversionProfile(base, FujiDevelopmentSettings("developed", outputEdits)))
+        assertEquals(emptyMap<Int, Int>(), profile.changedCells(mapOf(12 to 0x8007, 15 to 4900)))
+        assertEquals(mapOf(11 to 2, 12 to 0x8007, 15 to 5600), profile.changedCells(mapOf(15 to 5600)))
+    }
+
+    @Test
     fun refusesAResponseBelongingToAnotherTransaction() {
         val transport = FakeUsb(response(7))
         assertThrows(IOException::class.java) { FujiPtp(transport) {}.openSession() }

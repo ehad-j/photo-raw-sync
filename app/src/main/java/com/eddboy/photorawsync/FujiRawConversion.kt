@@ -10,8 +10,24 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 internal enum class FujiFilmSimulation(@get:StringRes val label: Int, val suffix: String, val value: Int) {
-    CLASSIC_CHROME(R.string.fuji_classic_chrome, "classic-chrome", 0x0b),
-    ACROS(R.string.fuji_acros, "acros", 0x0c);
+    PROVIA(R.string.fuji_provia, "provia", 1),
+    VELVIA(R.string.fuji_velvia, "velvia", 2),
+    ASTIA(R.string.fuji_astia, "astia", 3),
+    PRO_NEG_HI(R.string.fuji_pro_neg_hi, "pro-neg-hi", 4),
+    PRO_NEG_STD(R.string.fuji_pro_neg_std, "pro-neg-std", 5),
+    MONO(R.string.fuji_mono, "monochrome", 6),
+    MONO_Y(R.string.fuji_mono_y, "monochrome-yellow", 7),
+    MONO_R(R.string.fuji_mono_r, "monochrome-red", 8),
+    MONO_G(R.string.fuji_mono_g, "monochrome-green", 9),
+    SEPIA(R.string.fuji_sepia, "sepia", 10),
+    CLASSIC_CHROME(R.string.fuji_classic_chrome, "classic-chrome", 11),
+    ACROS(R.string.fuji_acros, "acros", 12),
+    ACROS_Y(R.string.fuji_acros_y, "acros-yellow", 13),
+    ACROS_R(R.string.fuji_acros_r, "acros-red", 14),
+    ACROS_G(R.string.fuji_acros_g, "acros-green", 15),
+    ETERNA(R.string.fuji_eterna, "eterna", 16),
+    CLASSIC_NEG(R.string.fuji_classic_neg, "classic-neg", 17),
+    BLEACH_BYPASS(R.string.fuji_bleach_bypass, "eterna-bleach-bypass", 18);
 
     fun settings() = FujiDevelopmentSettings(suffix, mapOf(FILM_SIMULATION_CELL to value))
 }
@@ -49,13 +65,7 @@ internal class FujiRawConversion(private val ptp: FujiPtp) {
     }
 
     suspend fun develop(settings: FujiDevelopmentSettings): FujiRenderedJpeg {
-        val profile = try {
-            property(CONVERSION_PROFILE)
-        } catch (error: PtpResponseException) {
-            if (error.code != 0x2002) throw error
-            throw FujiExportException(R.string.fuji_raf_refused, error)
-        }
-        val edited = editFujiConversionProfile(profile, settings)
+        val edited = editFujiConversionProfile(readProfile(), settings)
         try {
             setProperty(CONVERSION_PROFILE, edited)
         } catch (error: PtpResponseException) {
@@ -88,6 +98,20 @@ internal class FujiRawConversion(private val ptp: FujiPtp) {
             } while (result == null)
             result
         } ?: throw FujiExportException(R.string.fuji_conversion_timeout)
+    }
+
+    fun readAsShot(): FujiAsShotProfile {
+        val profile = readProfile()
+        val count = validateFujiProfile(profile)
+        val bytes = profile.littleEndian()
+        return FujiAsShotProfile((0 until count).associateWith { bytes.getInt(profileOffset(it)) })
+    }
+
+    private fun readProfile(): ByteArray = try {
+        property(CONVERSION_PROFILE)
+    } catch (error: PtpResponseException) {
+        if (error.code != 0x2002) throw error
+        throw FujiExportException(R.string.fuji_raf_refused, error)
     }
 
     fun download(jpeg: FujiRenderedJpeg, output: OutputStream) =
@@ -152,6 +176,44 @@ internal class FujiRawConversion(private val ptp: FujiPtp) {
 
 internal data class FujiRenderedJpeg(val handle: Int, val size: Int)
 
+internal data class FujiAsShotProfile(
+    val cells: Map<Int, Int>,
+    val recordedWhiteBalance: Map<Int, Int> = emptyMap()
+) {
+    val displayedCells: Map<Int, Int> = cells + recordedWhiteBalance
+
+    fun matchingRecipe(recipes: List<FujiCameraRecipe>): FujiCameraRecipe? =
+        recipes.singleOrNull { recipe ->
+            recipe.name.isNotBlank() && recipe.settings().profileCells.all { (cell, value) ->
+                // Cell 11 controls the source of white balance for a new conversion.
+                cell == 11 || displayedCells[cell] == value
+            }
+        }
+
+    fun changedCells(overrides: Map<Int, Int>): Map<Int, Int> {
+        val requested = displayedCells + overrides
+        val adjustable = FujiAdjustment.entries.associateBy { it.cell }
+        return buildMap {
+            for ((cell, value) in overrides) {
+                val field = adjustable[cell]
+                if (cell !in cells || value == displayedCells[cell]) continue
+                if (field?.appliesTo(requested) == true || cell == 24) put(cell, value)
+            }
+            val whiteBalanceCell = FujiAdjustment.WHITE_BALANCE.cell
+            val temperatureCell = FujiAdjustment.COLOR_TEMPERATURE.cell
+            val mode = requested[whiteBalanceCell]
+            if (mode != null && (whiteBalanceCell in this || temperatureCell in this)) {
+                put(11, if (mode == 0) 1 else 2)
+                put(whiteBalanceCell, mode)
+                if (mode == FujiAdjustment.KELVIN_WHITE_BALANCE) {
+                    requested[temperatureCell]?.takeIf { it in FujiAdjustment.KELVIN_MIN..FujiAdjustment.KELVIN_MAX }
+                        ?.let { put(temperatureCell, it) }
+                }
+            }
+        }
+    }
+}
+
 // Conversion profile layout: https://github.com/zgrimz/fujifilm-ptp-reference/blob/main/docs/06-conversion-profile.md
 private const val PROFILE_TABLE_OFFSET = 0x1fd
 private const val FILE_TYPE_OFFSET = PROFILE_TABLE_OFFSET + 2 * Int.SIZE_BYTES
@@ -159,21 +221,27 @@ private const val FILM_SIMULATION_CELL = 8
 private const val JPEG_FILE_TYPE = 7
 
 internal fun editFujiConversionProfile(profile: ByteArray, settings: FujiDevelopmentSettings): ByteArray {
-    val cells = (profile.size - PROFILE_TABLE_OFFSET) / Int.SIZE_BYTES
-    if (profile.size !in 601..629 || (profile.size - PROFILE_TABLE_OFFSET) % Int.SIZE_BYTES != 0) {
-        throw FujiExportException(R.string.fuji_profile_unsupported)
-    }
+    val cells = validateFujiProfile(profile)
     val edited = profile.copyOf().littleEndian()
-    val count = edited.getShort(0).toInt()
-    if (count != cells && !(profile.size == 629 && count == cells - 1)) {
-        throw FujiExportException(R.string.fuji_profile_unsupported)
-    }
     edited.putInt(FILE_TYPE_OFFSET, JPEG_FILE_TYPE)
     for ((cell, value) in settings.profileCells) {
-        if (cell !in 6 until cells) throw FujiExportException(R.string.fuji_profile_unsupported)
+        if (cell !in 3 until minOf(cells, 28)) throw FujiExportException(R.string.fuji_profile_unsupported)
         edited.putInt(profileOffset(cell), value)
     }
     return edited.array()
+}
+
+private fun validateFujiProfile(profile: ByteArray): Int {
+    val size = profile.size
+    if (size !in 601..629 || (size - PROFILE_TABLE_OFFSET) % Int.SIZE_BYTES != 0) {
+        throw FujiExportException(R.string.fuji_profile_unsupported)
+    }
+    val cells = (size - PROFILE_TABLE_OFFSET) / Int.SIZE_BYTES
+    val count = profile.littleEndian().getShort(0).toInt()
+    if (count != cells && !(size == 629 && count == cells - 1)) {
+        throw FujiExportException(R.string.fuji_profile_unsupported)
+    }
+    return cells
 }
 
 private fun profileOffset(cell: Int) = PROFILE_TABLE_OFFSET + cell * Int.SIZE_BYTES

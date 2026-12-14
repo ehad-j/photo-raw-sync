@@ -191,7 +191,11 @@ class ImageViewerActivity : AppCompatActivity() {
             if (savedInstanceState?.getBoolean(INFO_OPEN) == true) currentVersion?.let(::showMediaInfo)
             if (savedInstanceState?.getBoolean(FUJI_EDITOR_OPEN) == true) {
                 currentRaf()?.let { raf ->
-                    openDevelopmentSheet(folder, raf, savedInstanceState.getString(FUJI_EDITOR_SELECTION))
+                    openDevelopmentSheet(
+                        folder, raf,
+                        savedInstanceState.getString(FUJI_EDITOR_SELECTION),
+                        savedInstanceState.getIntArray(FUJI_EDITOR_ADJUSTMENTS)
+                    )
                 }
             }
             launch {
@@ -431,11 +435,16 @@ class ImageViewerActivity : AppCompatActivity() {
         !it.isVideo && it.name.endsWith(".raf", ignoreCase = true)
     }
 
-    private fun openDevelopmentSheet(folder: Uri, raf: MediaDocument, selection: String? = null) {
+    private fun openDevelopmentSheet(
+        folder: Uri,
+        raf: MediaDocument,
+        selection: String? = null,
+        adjustments: IntArray? = null
+    ) {
         if (developmentSheet != null) return
         val sheet = FujiDevelopmentSheet(this, scope, folder, raf) { developmentSheet = null }
         developmentSheet = sheet
-        sheet.show(selection)
+        sheet.show(selection, adjustments)
     }
 
     private fun showMediaInfo(media: MediaDocument) {
@@ -510,6 +519,7 @@ class ImageViewerActivity : AppCompatActivity() {
         outState.putBoolean(INFO_OPEN, infoSheet?.isShowing == true)
         outState.putBoolean(FUJI_EDITOR_OPEN, developmentSheet != null)
         outState.putString(FUJI_EDITOR_SELECTION, developmentSheet?.selectionKey)
+        outState.putIntArray(FUJI_EDITOR_ADJUSTMENTS, developmentSheet?.savedAdjustments)
         outState.putBoolean(HIGH_QUALITY, highQualityPosition != RecyclerView.NO_POSITION)
         (pager.adapter as? ViewerAdapter)?.currentVideoState()?.let { video ->
             outState.putLong(VIDEO_POSITION, video.positionMs)
@@ -536,6 +546,7 @@ class ImageViewerActivity : AppCompatActivity() {
         private const val INFO_OPEN = "media_info_open"
         private const val FUJI_EDITOR_OPEN = "fuji_editor_open"
         private const val FUJI_EDITOR_SELECTION = "fuji_editor_selection"
+        private const val FUJI_EDITOR_ADJUSTMENTS = "fuji_editor_adjustments"
         private const val CURRENT_MEDIA = "current_photo"
         private const val CURRENT_POSITION = "current_position"
         private const val CONTROLS_VISIBLE = "controls_visible"
