@@ -3,6 +3,7 @@ package com.eddboy.photorawsync
 import android.content.Context
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
 import android.util.Log
 import androidx.exifinterface.media.ExifInterface
@@ -34,6 +35,16 @@ internal class FujiJpegExporter(context: Context) {
                 FujiRawConversion(session).verifyMode()
                 FujiCameraRecipes(session).read()
             }
+        }
+    }
+
+    suspend fun readSavedEdit(raf: MediaDocument): FujiSavedEdit? = withContext(Dispatchers.IO) {
+        try {
+            resolver.openFileDescriptor(raf.uri, "r")?.let { descriptor ->
+                ParcelFileDescriptor.AutoCloseInputStream(descriptor).use { FujiRafEdits.read(it.channel) }
+            }
+        } catch (_: IOException) {
+            null
         }
     }
 
@@ -92,7 +103,10 @@ internal class FujiJpegExporter(context: Context) {
 
     suspend fun saveCopy(folder: Uri, raf: MediaDocument, settings: FujiDevelopmentSettings, jpeg: File): String =
         withContext(Dispatchers.IO) {
-            destinationOperations.withLock { publishCopy(folder, raf, settings.suffix, jpeg) }
+            destinationOperations.withLock {
+                FujiPairSave(application).recoverLocked(folder)
+                publishCopy(folder, raf, settings.suffix, jpeg)
+            }
         }
 
     private suspend fun <T> withRaf(raf: MediaDocument, useRaf: suspend (InputStream, Int) -> T): T {

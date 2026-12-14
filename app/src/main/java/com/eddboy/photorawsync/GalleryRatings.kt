@@ -126,6 +126,14 @@ internal class GalleryRatings(context: Context) {
         database.relocate(folder, previous, current)
     }
 
+    suspend fun replaceDocuments(
+        folder: Uri,
+        previous: List<MediaDocument>,
+        updated: Map<MediaDocument, String>
+    ) = withContext(disk) {
+        if (database.replaceDocuments(folder, previous, updated)) revision.update { it + 1 }
+    }
+
     /** Reconcile saved culling decisions and unmatched candidates with a matching byte count. */
     suspend fun reconcile(folder: Uri, items: List<GalleryItem>) = withContext(Dispatchers.IO) {
         hashing.withLock {

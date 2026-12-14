@@ -43,6 +43,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import java.io.File
 import java.io.IOException
 
 class ImageViewerActivity : AppCompatActivity() {
@@ -442,9 +443,40 @@ class ImageViewerActivity : AppCompatActivity() {
         adjustments: IntArray? = null
     ) {
         if (developmentSheet != null) return
-        val sheet = FujiDevelopmentSheet(this, scope, folder, raf) { developmentSheet = null }
+        val item = currentItem?.takeIf { it.contains(raf.uri) } ?: return
+        val sheet = FujiDevelopmentSheet(
+            this, scope, folder, raf,
+            onSave = { jpeg, edit -> saveDevelopedPair(folder, item, raf, jpeg, edit) },
+            onDismiss = { developmentSheet = null }
+        )
         developmentSheet = sheet
         sheet.show(selection, adjustments)
+    }
+
+    private suspend fun saveDevelopedPair(
+        folder: Uri,
+        item: GalleryItem,
+        raf: MediaDocument,
+        jpeg: File,
+        edit: FujiSavedEdit
+    ) {
+        val writer = FujiPairSave(applicationContext)
+        val save = viewerSession.change(item) {
+            // Keep the render open even if a configuration change dismisses the editor.
+            jpeg.inputStream().use { writer.save(folder, item, raf, it, edit) }
+        } ?: throw IOException(getString(R.string.fuji_save_pair_busy))
+        val updated = save.await()
+        val items = viewerSession.items.orEmpty()
+        val position = items.indexOf(updated)
+        if (position >= 0) {
+            displayedCulling = displayedCulling - item.primary.uri + (updated.primary.uri to updated.cullingState)
+            pager.adapter?.notifyItemChanged(position, Unit)
+            if (position == pager.currentItem) {
+                findViewById<MaterialButtonToggleGroup>(R.id.viewer_format).check(R.id.viewer_jpeg)
+                showItem(items, position)
+            }
+        }
+        Toast.makeText(this, R.string.fuji_saved_pair, Toast.LENGTH_SHORT).show()
     }
 
     private fun showMediaInfo(media: MediaDocument) {

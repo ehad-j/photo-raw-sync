@@ -84,8 +84,6 @@
                 style="@style/Widget.PhotoRawSync.Button.Tonal"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:contentDescription="@string/fuji_save_unavailable_description"
-                android:enabled="false"
                 android:minHeight="48dp"
                 android:minWidth="88dp"
                 android:text="@string/fuji_save" />

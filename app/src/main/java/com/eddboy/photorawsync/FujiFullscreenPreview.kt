@@ -28,6 +28,7 @@ internal class FujiFullscreenPreview(
     private val bitmap: Bitmap,
     private val imageDescription: String,
     private val loadFullResolution: (suspend () -> Bitmap?)?,
+    private val savePair: suspend () -> Unit,
     private val saveCopy: suspend () -> String
 ) : AppCompatDialog(context, R.style.Theme_PhotoRawSync_Viewer) {
 
@@ -42,11 +43,7 @@ internal class FujiFullscreenPreview(
         val close = checkNotNull(controls.findViewById<View>(R.id.fuji_preview_close))
         val hq = checkNotNull(controls.findViewById<MaterialButton>(R.id.fuji_preview_hq))
         val footer = checkNotNull(screen.findViewById<View>(R.id.fuji_preview_footer))
-        bindSaveCopy(
-            checkNotNull(footer.findViewById<View>(R.id.fuji_save_copy)),
-            checkNotNull(footer.findViewById<TextView>(R.id.fuji_save_status)),
-            close
-        )
+        bindSaveActions(footer, close)
         image.contentDescription = imageDescription
         image.showBitmap(bitmap)
         close.setOnClickListener { dismiss() }
@@ -82,31 +79,39 @@ internal class FujiFullscreenPreview(
         }
     }
 
-    private fun bindSaveCopy(button: View, status: TextView, close: View) {
-        button.setOnClickListener {
-            button.isEnabled = false
+    private fun bindSaveActions(footer: View, close: View) {
+        val save = checkNotNull(footer.findViewById<View>(R.id.fuji_save))
+        val copy = checkNotNull(footer.findViewById<View>(R.id.fuji_save_copy))
+        val status = checkNotNull(footer.findViewById<TextView>(R.id.fuji_save_status))
+        fun runSave(asCopy: Boolean) {
+            save.isEnabled = false
+            copy.isEnabled = false
             close.isEnabled = false
             setCancelable(false)
-            status.setText(R.string.fuji_saving)
+            status.setText(if (asCopy) R.string.fuji_saving else R.string.fuji_saving_pair)
             status.isVisible = true
             lifecycleScope.launch {
                 try {
-                    status.text = context.getString(R.string.fuji_saved, saveCopy())
+                    if (asCopy) status.text = context.getString(R.string.fuji_saved, saveCopy()) else savePair()
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: FujiExportException) {
                     status.setText(error.messageResource)
-                } catch (_: IOException) {
-                    status.setText(R.string.fuji_save_copy_failed)
+                } catch (error: IOException) {
+                    if (asCopy) status.setText(R.string.fuji_save_copy_failed)
+                    else status.text = context.getString(R.string.fuji_save_pair_failed, error.message.orEmpty())
                 } catch (_: SecurityException) {
-                    status.setText(R.string.fuji_save_copy_failed)
+                    status.setText(R.string.fuji_save_folder_access_lost)
                 } finally {
-                    button.isEnabled = true
+                    save.isEnabled = true
+                    copy.isEnabled = true
                     close.isEnabled = true
                     setCancelable(true)
                 }
             }
         }
+        save.setOnClickListener { runSave(asCopy = false) }
+        copy.setOnClickListener { runSave(asCopy = true) }
     }
 
     private fun bindQualityButton(button: MaterialButton, image: ZoomablePhotoView) {

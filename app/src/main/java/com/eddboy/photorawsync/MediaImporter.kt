@@ -37,6 +37,9 @@ internal class MediaImporter(private val context: Context) {
         skipDeletedFiles: Boolean = true,
         onProgress: (ImportProgress) -> Unit
     ): ImportProgress = destinationOperations.withLock {
+        folderOperation("Couldn’t recover a pending RAW save in the phone folder.") {
+            FujiPairSave(context).recoverLocked(destination)
+        }
         ImportHistory(context).use { history ->
             syncFolders(source, destination, history, skipDeletedFiles, onProgress)
         }
@@ -93,6 +96,7 @@ internal class MediaImporter(private val context: Context) {
         }
 
         val clearedDigests = history.clearedDigests(destinationKey)
+        val replacements = history.replacements(destinationKey)
         var presentDigests: MutableSet<String>? = null
         var archivedDigests: Set<String>? = null
 
@@ -121,14 +125,14 @@ internal class MediaImporter(private val context: Context) {
                 val alreadyInHistoryOrRoot = if (skipDeletedFiles && !wasCleared) {
                     history.contains(destinationKey, digest)
                 } else {
-                    val existing = presentDigests ?: fingerprintDestination(destinationFiles.values, media).also {
+                    val existing = presentDigests ?: fingerprintDestination(destinationFiles.values, media, replacements).also {
                         presentDigests = it
                     }
                     digest in existing
                 }
                 val alreadyImported = alreadyInHistoryOrRoot || run {
                     val existingArchives = archivedDigests ?: fingerprintArchives(
-                        destination, destinationFiles.values, media
+                        destination, destinationFiles.values, media, replacements
                     ).also { archivedDigests = it }
                     digest in existingArchives
                 }
@@ -170,26 +174,31 @@ internal class MediaImporter(private val context: Context) {
     private suspend fun fingerprintArchives(
         folder: Uri,
         destinationFiles: Collection<MediaDocument>,
-        sourceFiles: List<MediaDocument>
+        sourceFiles: List<MediaDocument>,
+        replacements: Map<String, List<EditedImport>>
     ): Set<String> {
         val archive = destinationFiles.rejectedDirectory() ?: return emptySet()
         val archivedFiles = folderOperation("Couldn’t check existing files in _rejected.") {
             documents.children(folder, DocumentsContract.getDocumentId(archive.uri))
         }
-        return fingerprintDestination(archivedFiles, sourceFiles)
+        return fingerprintDestination(archivedFiles, sourceFiles, replacements)
     }
 
     private suspend fun fingerprintDestination(
         destinationFiles: Collection<MediaDocument>,
-        sourceFiles: List<MediaDocument>
+        sourceFiles: List<MediaDocument>,
+        replacements: Map<String, List<EditedImport>>
     ): MutableSet<String> = folderOperation("Couldn’t check existing files in the phone folder.") {
         val sourceSizes = sourceFiles.mapTo(mutableSetOf()) { it.size }
+        replacements.values.flatten().mapTo(sourceSizes) { it.size }
         val digests = mutableSetOf<String>()
         for (document in destinationFiles) {
             if (document.mime == Document.MIME_TYPE_DIR) continue
             if (document.isTemporary) continue
             if (document.size != null && null !in sourceSizes && document.size !in sourceSizes) continue
-            digests.add(fingerprintMedia(resolver, document))
+            val digest = fingerprintMedia(resolver, document)
+            digests.add(digest)
+            replacements[digest]?.forEach { digests.add(it.originalDigest) }
         }
         digests
     }

@@ -183,6 +183,20 @@ internal class GalleryRatingStore(context: Context) :
             }
         }
 
+    fun replaceDocuments(
+        folder: Uri,
+        previous: List<MediaDocument>,
+        updated: Map<MediaDocument, String>
+    ): Boolean = writableDatabase.transaction {
+        val records = read(folder).filter { record -> previous.any(record::matches) }
+        val record = records.firstOrNull() ?: return@transaction false
+        for (old in records) {
+            delete("rated_documents", "rating_id = ? AND uri = ?", arrayOf(old.ratingId.toString(), old.uri))
+        }
+        for ((file, digest) in updated) writeDocument(file.record(record.ratingId, record.state, digest))
+        true
+    }
+
     private fun MediaDocument.record(id: Long, state: CullingState, digest: String?) =
         RatedDocument(id, state, uri.toString(), size, modified, digest)
 

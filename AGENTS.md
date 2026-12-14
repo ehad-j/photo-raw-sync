@@ -31,7 +31,7 @@ Production Kotlin files are under `app/src/main/java/com/eddboy/photorawsync/`.
 - Imported files go directly into the chosen destination folder. SHA-256 content digests identify repeat imports per destination tree URI. Different files can have the same name, so preserve the numeric suffix behavior for collisions.
 - **Skip deleted files** is on by default. A completed import stays in history even after the phone copy is removed. With the switch off, sync compares current destination contents so it can restore missing files while skipping copies already present.
 - **Clear deleted history** resets deletion suppression across destinations while retaining the copy journal. Later syncs recheck affected files and resume tracking when a copy is found or restored. Sync, history clearing, archive moves, and permanent deletion share `destinationOperations`. Sync recognizes content in `_rejected` with either skip-deleted setting.
-- Preserve the staged-write sequence. The importer records the temporary file, copies and verifies it, marks it ready, publishes it under its final name, then finishes the journal entry. Retry logic reconciles interrupted stages. The current schema is version 3 and has migrations from versions 1 and 2.
+- Preserve the staged-write sequence. The importer records the temporary file, copies and verifies it, marks it ready, publishes it under its final name, then finishes the journal entry. Retry logic reconciles interrupted stages. The current schema is version 4 and has migrations from versions 1–3. It records original import fingerprints for edited RAW and JPEG files so sync can recognize a saved pair.
 
 ## Gallery and viewer behavior
 
@@ -68,5 +68,7 @@ Run the Gradle wrapper from the project root. Use `.\gradlew.bat` on Windows. Th
 - **Delete all** and long-press selection apply to archived items shown by the current filters. The bottom bar switches to selection controls during long-press selection. The confirmation counts gallery items and physical files separately. `RejectedDeletes.kt` revalidates the files inside `_rejected`, records fingerprints in import history before deletion, and removes rating aliases after successful deletes. A remaining variant stays available for retry if a paired deletion fails partway through.
 
 ## RAW rendering
+
+**Develop RAW with camera** uses the X-T30 II over USB. **Save** stores the applied settings in versioned XMP inside the RAF’s embedded JPEG and replaces its paired JPEG at the same filename. The original capture preview and sensor data stay in the RAF. **Save as copy** exports a standalone JPEG. `FujiPairSave.kt` stages and verifies both files, journals the replacement, and recovers interrupted saves before the destination is used again.
 
 RAF previews, including HQ, use the camera-rendered embedded JPEG with its Film Simulation. Full-resolution sensor decoding would need a dedicated decoder such as LibRaw. Verify camera and compression coverage, render time, and peak memory on a physical device before adding it.

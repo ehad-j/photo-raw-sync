@@ -30,6 +30,7 @@ internal class FujiDevelopmentSheet(
     private val scope: CoroutineScope,
     private val folder: Uri,
     private val raf: MediaDocument,
+    private val onSave: suspend (File, FujiSavedEdit) -> Unit,
     private val onDismiss: () -> Unit
 ) {
     private data class Option(
@@ -62,6 +63,7 @@ internal class FujiDevelopmentSheet(
     private var overrides = emptyMap<Int, Int>()
     private var selected: Option? = null
     private var selectionToRestore: String? = null
+    private var restoringEditor = false
     private var cachedJpeg: File? = null
     private var readingRecipes = false
     private var recipeJob: Job? = null
@@ -73,6 +75,7 @@ internal class FujiDevelopmentSheet(
     val savedAdjustments: IntArray get() = overrides.flatMap { (cell, value) -> listOf(cell, value) }.toIntArray()
 
     fun show(restoredSelection: String?, restoredAdjustments: IntArray?) {
+        restoringEditor = restoredAdjustments != null
         selectionToRestore = restoredSelection
         overrides = restoredAdjustments?.toList()?.chunked(2)?.mapNotNull {
             if (it.size == 2) it[0] to it[1] else null
@@ -179,6 +182,12 @@ internal class FujiDevelopmentSheet(
                 if (asShot == null) {
                     recipeStatus.setText(R.string.fuji_reading_settings)
                     val profile = exporter.readAsShot(raf)
+                    if (!restoringEditor) {
+                        exporter.readSavedEdit(raf)?.let { edit ->
+                            selectionToRestore = edit.selection
+                            overrides = edit.cells
+                        }
+                    }
                     asShot = profile
                     adjustmentPanel.setProfile(profile)
                 }
@@ -220,7 +229,7 @@ internal class FujiDevelopmentSheet(
                     }
                     cachedJpeg = file
                 }
-                showPreview(file, option.label, settings)
+                showPreview(file, option, settings)
                 renderStatus.isVisible = false
             } catch (error: CancellationException) {
                 throw error
@@ -237,7 +246,7 @@ internal class FujiDevelopmentSheet(
         }
     }
 
-    private suspend fun showPreview(file: File, label: String, settings: FujiDevelopmentSettings) {
+    private suspend fun showPreview(file: File, option: Option, settings: FujiDevelopmentSettings) {
         val viewport = activity.window.decorView
         val maxWidth = viewport.width.coerceIn(1, MAX_PREVIEW_EDGE)
         val maxHeight = viewport.height.coerceIn(1, MAX_PREVIEW_EDGE)
@@ -266,9 +275,14 @@ internal class FujiDevelopmentSheet(
         } else {
             null
         }
-        val preview = FujiFullscreenPreview(activity, bitmap, label, loadFullResolution) {
-            exporter.saveCopy(folder, raf, settings, file)
-        }
+        val preview = FujiFullscreenPreview(
+            activity, bitmap, option.label, loadFullResolution,
+            savePair = {
+                onSave(file, FujiSavedEdit(option.key, settings.profileCells))
+                dismiss()
+            },
+            saveCopy = { exporter.saveCopy(folder, raf, settings, file) }
+        )
         preview.setOnDismissListener { previewDialog = null }
         previewDialog = preview
         preview.show()

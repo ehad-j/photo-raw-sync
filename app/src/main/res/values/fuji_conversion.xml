@@ -5,7 +5,11 @@
     <string name="fuji_close">Close</string>
     <string name="fuji_preview">Preview</string>
     <string name="fuji_save">Save</string>
-    <string name="fuji_save_unavailable_description">Save. Updating the RAW and its paired JPEG is unavailable.</string>
+    <string name="fuji_saving_pair">Saving the RAW settings and paired JPEG…</string>
+    <string name="fuji_saved_pair">Saved the RAW settings and paired JPEG.</string>
+    <string name="fuji_save_pair_failed">Couldn’t save the RAW and JPEG (%1$s).</string>
+    <string name="fuji_save_pair_busy">The photo has another change in progress.</string>
+    <string name="fuji_save_folder_access_lost">Couldn’t write to the selected phone folder. Check folder access.</string>
     <string name="fuji_save_copy">Save as copy</string>
     <string name="fuji_save_copy_failed">Couldn’t save the JPEG in the selected phone folder.</string>
     <string name="fuji_camera_recipes">Camera recipes</string>
