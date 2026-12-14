@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="fuji_develop">Develop RAW with camera</string>
+    <string name="fuji_choose_simulation">Choose film simulation</string>
+    <string name="fuji_classic_chrome">Classic Chrome</string>
+    <string name="fuji_acros">ACROS</string>
+    <string name="fuji_connecting">Connecting to the X-T30 II…</string>
+    <string name="fuji_uploading">Sending the RAF to the camera…</string>
+    <string name="fuji_rendering">The camera is developing the photo…</string>
+    <string name="fuji_downloading">Downloading the new JPEG…</string>
+    <string name="fuji_saving">Saving the JPEG beside the RAW file…</string>
+    <string name="fuji_saved">Saved %1$s</string>
+    <string name="fuji_camera_missing">Connect one X-T30 II with a USB data cable in USB RAW CONV./BACKUP RESTORE mode.</string>
+    <string name="fuji_camera_multiple">Connect just one X-T30 II to develop this photo.</string>
+    <string name="fuji_camera_unavailable">Couldn’t open the camera. Reconnect the USB cable and try again.</string>
+    <string name="fuji_camera_mode">Set the camera to USB RAW CONV./BACKUP RESTORE and reconnect it.</string>
+    <string name="fuji_permission_denied">USB access wasn’t granted. Allow access when Android asks.</string>
+    <string name="fuji_profile_unsupported">The camera sent an unrecognized RAW conversion profile.</string>
+    <string name="fuji_profile_refused">The camera didn’t apply the selected film simulation.</string>
+    <string name="fuji_raf_open_failed">Couldn’t open the RAF in its original phone folder.</string>
+    <string name="fuji_raf_wrong_model">Choose a RAF shot by an X-T30 II.</string>
+    <string name="fuji_raf_refused">The camera couldn’t open this RAF. Try a file shot by the connected camera.</string>
+    <string name="fuji_raf_size">Couldn’t send the RAF at its reported size.</string>
+    <string name="fuji_conversion_timeout">The camera didn’t finish developing the photo. Reconnect it before trying again.</string>
+    <string name="fuji_conversion_failed">Couldn’t develop the RAF (%1$s).</string>
+    <string name="fuji_conversion_access_lost">Couldn’t access the camera or the phone folder. Check USB access and the selected folder.</string>
+</resources>

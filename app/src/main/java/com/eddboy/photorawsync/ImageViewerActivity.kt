@@ -30,6 +30,7 @@ import androidx.recyclerview.widget.RecyclerView
 import androidx.viewpager2.widget.ViewPager2
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.button.MaterialButtonToggleGroup
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -43,6 +44,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.IOException
 
 class ImageViewerActivity : AppCompatActivity() {
@@ -90,7 +92,6 @@ class ImageViewerActivity : AppCompatActivity() {
         findViewById<View>(R.id.viewer_back).setOnClickListener {
             onBackPressedDispatcher.onBackPressed()
         }
-        findViewById<View>(R.id.viewer_more).setOnClickListener { toggleMenu() }
         val mediaUri = savedInstanceState?.getString(CURRENT_MEDIA)?.toUri() ?: intent.data
         currentMedia = mediaUri
         val folder = IntentCompat.getParcelableExtra(intent, FOLDER, Uri::class.java)
@@ -99,6 +100,7 @@ class ImageViewerActivity : AppCompatActivity() {
             return
         }
 
+        findViewById<View>(R.id.viewer_more).setOnClickListener { toggleMenu(folder) }
         ratingEditorOpen = savedInstanceState?.getBoolean(RATING_EDITOR_OPEN)
             ?: intent.getBooleanExtra(REJECTED_ONLY, false)
         showControls(savedInstanceState?.getBoolean(CONTROLS_VISIBLE, true) ?: true)
@@ -384,15 +386,15 @@ class ImageViewerActivity : AppCompatActivity() {
     }
 
     /** The three-dot button: opens the action menu over the open file, or dismisses it. */
-    private fun toggleMenu() {
+    private fun toggleMenu(folder: Uri) {
         if (viewerMenu.isShowing()) {
             viewerMenu.close()
         } else {
-            openMenu()
+            openMenu(folder)
         }
     }
 
-    private fun openMenu() {
+    private fun openMenu(folder: Uri) {
         if (currentItem?.let(viewerSession::isChanging) == true) return
         val media = currentVersion ?: return
         val rating = ViewerMenuView.Option(
@@ -408,7 +410,58 @@ class ImageViewerActivity : AppCompatActivity() {
         val info = ViewerMenuView.Option(R.string.viewer_view_info, R.drawable.ic_view_info) {
             showMediaInfo(media)
         }
-        viewerMenu.open(listOf(rating, info) + handoffs)
+        val raf = currentItem?.files?.firstOrNull { !it.isVideo && it.name.endsWith(".raf", ignoreCase = true) }
+        val options = buildList {
+            add(rating)
+            add(info)
+            if (raf != null) add(ViewerMenuView.Option(R.string.fuji_develop, R.drawable.ic_brand) {
+                chooseFilmSimulation(folder, raf)
+            })
+            addAll(handoffs)
+        }
+        viewerMenu.open(options)
+    }
+
+    private fun chooseFilmSimulation(folder: Uri, raf: MediaDocument) {
+        val simulations = FujiFilmSimulation.entries
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.fuji_choose_simulation)
+            .setItems(simulations.map { getText(it.label) }.toTypedArray()) { _, position ->
+                developRaw(folder, raf, simulations[position])
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun developRaw(folder: Uri, raf: MediaDocument, simulation: FujiFilmSimulation) {
+        val progress = MaterialAlertDialogBuilder(this)
+            .setTitle(simulation.label)
+            .setMessage(R.string.fuji_connecting)
+            .setNegativeButton(android.R.string.cancel) { dialog, _ -> dialog.cancel() }
+            .create()
+        progress.setCanceledOnTouchOutside(false)
+        val task = scope.launch(start = CoroutineStart.LAZY) {
+            val message = try {
+                val name = FujiJpegExporter(applicationContext).export(folder, raf, simulation) { status ->
+                    withContext(Dispatchers.Main.immediate) { progress.setMessage(getText(status)) }
+                }
+                getString(R.string.fuji_saved, name)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: FujiExportException) {
+                getString(error.messageResource)
+            } catch (_: SecurityException) {
+                getString(R.string.fuji_conversion_access_lost)
+            } catch (error: IOException) {
+                getString(R.string.fuji_conversion_failed, error.message.orEmpty())
+            } finally {
+                progress.dismiss()
+            }
+            Snackbar.make(pager, message, Snackbar.LENGTH_LONG).show()
+        }
+        progress.setOnCancelListener { task.cancel() }
+        progress.show()
+        task.start()
     }
 
     private fun showMediaInfo(media: MediaDocument) {

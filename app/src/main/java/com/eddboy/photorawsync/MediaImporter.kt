@@ -251,25 +251,13 @@ internal class MediaImporter(private val context: Context) {
     }
 
     private fun publish(staging: Uri, originalName: String, existingNames: Set<String>): MediaDocument {
-        val name = availableName(originalName, existingNames)
+        val name = availableDocumentName(originalName, existingNames)
         val uri = DocumentsContract.renameDocument(resolver, staging, name)
             ?: throw IOException("Could not publish the completed file")
         val displayName = resolver.query(uri, arrayOf(Document.COLUMN_DISPLAY_NAME), null, null)
             ?.use { if (it.moveToFirst()) it.getString(0) else null }
             ?: name
         return MediaDocument(uri, displayName, "", null)
-    }
-
-    private fun availableName(name: String, existingNames: Set<String>): String {
-        if (name.lowercase(Locale.ROOT) !in existingNames) return name
-        val stem = name.substringBeforeLast('.', name)
-        val suffix = name.removePrefix(stem)
-        var number = 2
-        while (true) {
-            val candidate = "$stem ($number)$suffix"
-            if (candidate.lowercase(Locale.ROOT) !in existingNames) return candidate
-            number++
-        }
     }
 
     private suspend fun scanMedia(tree: Uri, rootId: String, destination: Uri): List<MediaDocument> {
