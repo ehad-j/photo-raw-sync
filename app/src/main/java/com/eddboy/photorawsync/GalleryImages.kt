@@ -14,6 +14,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.io.IOException
 import kotlin.math.roundToInt
 
@@ -27,15 +28,17 @@ internal class GalleryImages(private val context: Context) {
     }
 
     suspend fun list(folder: Uri): List<GalleryItem> = withContext(Dispatchers.IO) {
-        val root = documents.children(folder)
-        val active = groupGalleryItems(root.filter(MediaDocument::isGalleryMedia))
-        val archived = root.rejectedDirectory()?.let { directory ->
-            val id = DocumentsContract.getDocumentId(directory.uri)
-            val files = documents.children(folder, id).filter(MediaDocument::isGalleryMedia)
-            groupGalleryItems(files.map { it.copy(inRejectedFolder = true) })
-                .map { it.copy(rejected = true) }
-        }.orEmpty()
-        (active + archived).sortedWith(galleryOrder)
+        FujiPairSave(context).listConsistently(folder) {
+            val root = documents.children(folder)
+            val active = groupGalleryItems(root.filter(MediaDocument::isGalleryMedia))
+            val archived = root.rejectedDirectory()?.let { directory ->
+                val id = DocumentsContract.getDocumentId(directory.uri)
+                val files = documents.children(folder, id).filter(MediaDocument::isGalleryMedia)
+                groupGalleryItems(files.map { it.copy(inRejectedFolder = true) })
+                    .map { it.copy(rejected = true) }
+            }.orEmpty()
+            (active + archived).sortedWith(galleryOrder)
+        }
     }
 
     suspend fun thumbnail(media: MediaDocument): Bitmap? = withContext(Dispatchers.IO) {
@@ -64,15 +67,23 @@ internal class GalleryImages(private val context: Context) {
         previewSlot.withPermit { decode(photo, PREVIEW_EDGE) }
     }
 
-    suspend fun fullResolution(photo: MediaDocument): Bitmap? = withContext(Dispatchers.IO) {
+    suspend fun fullResolution(photo: MediaDocument): Bitmap? = decodeFullResolution {
+        val embedded = if (photo.name.endsWith(".raf", ignoreCase = true)) {
+            decodeRafPreview(photo.uri, edge = null)
+        } else {
+            null
+        }
+        embedded ?: decodeImage(photo.uri, edge = null)
+    }
+
+    suspend fun fullResolution(jpeg: File): Bitmap? = decodeFullResolution {
+        previewOrNull { decodeImage(ImageDecoder.createSource(jpeg), edge = null) }
+    }
+
+    private suspend fun decodeFullResolution(decode: () -> Bitmap?): Bitmap? = withContext(Dispatchers.IO) {
         previewSlot.withPermit {
             try {
-                val embedded = if (photo.name.endsWith(".raf", ignoreCase = true)) {
-                    decodeRafPreview(photo.uri, edge = null)
-                } else {
-                    null
-                }
-                embedded ?: decodeImage(photo.uri, edge = null)
+                decode()
             } catch (_: OutOfMemoryError) {
                 null
             }

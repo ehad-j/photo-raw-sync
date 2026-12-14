@@ -43,6 +43,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import java.io.File
 import java.io.IOException
 
 class ImageViewerActivity : AppCompatActivity() {
@@ -59,6 +60,7 @@ class ImageViewerActivity : AppCompatActivity() {
     private var ratingStars = emptyList<ImageButton>()
     private var rejectionNotice: Snackbar? = null
     private var infoSheet: MediaInfoSheet? = null
+    private var developmentSheet: FujiDevelopmentSheet? = null
     private var controlsVisible = true
     private var preferRaw = false
     private var pageChanges: ViewPager2.OnPageChangeCallback? = null
@@ -90,7 +92,6 @@ class ImageViewerActivity : AppCompatActivity() {
         findViewById<View>(R.id.viewer_back).setOnClickListener {
             onBackPressedDispatcher.onBackPressed()
         }
-        findViewById<View>(R.id.viewer_more).setOnClickListener { toggleMenu() }
         val mediaUri = savedInstanceState?.getString(CURRENT_MEDIA)?.toUri() ?: intent.data
         currentMedia = mediaUri
         val folder = IntentCompat.getParcelableExtra(intent, FOLDER, Uri::class.java)
@@ -99,6 +100,7 @@ class ImageViewerActivity : AppCompatActivity() {
             return
         }
 
+        findViewById<View>(R.id.viewer_more).setOnClickListener { toggleMenu(folder) }
         ratingEditorOpen = savedInstanceState?.getBoolean(RATING_EDITOR_OPEN)
             ?: intent.getBooleanExtra(REJECTED_ONLY, false)
         showControls(savedInstanceState?.getBoolean(CONTROLS_VISIBLE, true) ?: true)
@@ -188,6 +190,15 @@ class ImageViewerActivity : AppCompatActivity() {
                 }
             }.also(pager::registerOnPageChangeCallback)
             if (savedInstanceState?.getBoolean(INFO_OPEN) == true) currentVersion?.let(::showMediaInfo)
+            if (savedInstanceState?.getBoolean(FUJI_EDITOR_OPEN) == true) {
+                currentRaf()?.let { raf ->
+                    openDevelopmentSheet(
+                        folder, raf,
+                        savedInstanceState.getString(FUJI_EDITOR_SELECTION),
+                        savedInstanceState.getIntArray(FUJI_EDITOR_ADJUSTMENTS)
+                    )
+                }
+            }
             launch {
                 ratings.changes.collectLatest {
                     val ratedItems = try {
@@ -208,6 +219,7 @@ class ImageViewerActivity : AppCompatActivity() {
         if (currentVersion?.uri != version.uri) {
             viewerMenu.close()
             infoSheet?.dismiss()
+            developmentSheet?.dismiss()
         }
         val isVideo = item.primary.isVideo
         if (isVideo != (currentItem?.primary?.isVideo == true)) {
@@ -384,15 +396,15 @@ class ImageViewerActivity : AppCompatActivity() {
     }
 
     /** The three-dot button: opens the action menu over the open file, or dismisses it. */
-    private fun toggleMenu() {
+    private fun toggleMenu(folder: Uri) {
         if (viewerMenu.isShowing()) {
             viewerMenu.close()
         } else {
-            openMenu()
+            openMenu(folder)
         }
     }
 
-    private fun openMenu() {
+    private fun openMenu(folder: Uri) {
         if (currentItem?.let(viewerSession::isChanging) == true) return
         val media = currentVersion ?: return
         val rating = ViewerMenuView.Option(
@@ -408,7 +420,63 @@ class ImageViewerActivity : AppCompatActivity() {
         val info = ViewerMenuView.Option(R.string.viewer_view_info, R.drawable.ic_view_info) {
             showMediaInfo(media)
         }
-        viewerMenu.open(listOf(rating, info) + handoffs)
+        val raf = currentRaf()
+        val options = buildList {
+            add(rating)
+            add(info)
+            if (raf != null) add(ViewerMenuView.Option(R.string.fuji_develop, R.drawable.ic_brand) {
+                openDevelopmentSheet(folder, raf)
+            })
+            addAll(handoffs)
+        }
+        viewerMenu.open(options)
+    }
+
+    private fun currentRaf() = currentItem?.files?.firstOrNull {
+        !it.isVideo && it.name.endsWith(".raf", ignoreCase = true)
+    }
+
+    private fun openDevelopmentSheet(
+        folder: Uri,
+        raf: MediaDocument,
+        selection: String? = null,
+        adjustments: IntArray? = null
+    ) {
+        if (developmentSheet != null) return
+        val item = currentItem?.takeIf { it.contains(raf.uri) } ?: return
+        val sheet = FujiDevelopmentSheet(
+            this, scope, folder, raf,
+            onSave = { jpeg, edit -> saveDevelopedPair(folder, item, raf, jpeg, edit) },
+            onDismiss = { developmentSheet = null }
+        )
+        developmentSheet = sheet
+        sheet.show(selection, adjustments)
+    }
+
+    private suspend fun saveDevelopedPair(
+        folder: Uri,
+        item: GalleryItem,
+        raf: MediaDocument,
+        jpeg: File,
+        edit: FujiSavedEdit
+    ) {
+        val writer = FujiPairSave(applicationContext)
+        val save = viewerSession.change(item) {
+            // Keep the render open even if a configuration change dismisses the editor.
+            jpeg.inputStream().use { writer.save(folder, item, raf, it, edit) }
+        } ?: throw IOException(getString(R.string.fuji_save_pair_busy))
+        val updated = save.await()
+        val items = viewerSession.items.orEmpty()
+        val position = items.indexOf(updated)
+        if (position >= 0) {
+            displayedCulling = displayedCulling - item.primary.uri + (updated.primary.uri to updated.cullingState)
+            pager.adapter?.notifyItemChanged(position, Unit)
+            if (position == pager.currentItem) {
+                findViewById<MaterialButtonToggleGroup>(R.id.viewer_format).check(R.id.viewer_jpeg)
+                showItem(items, position)
+            }
+        }
+        Toast.makeText(this, R.string.fuji_saved_pair, Toast.LENGTH_SHORT).show()
     }
 
     private fun showMediaInfo(media: MediaDocument) {
@@ -481,6 +549,9 @@ class ImageViewerActivity : AppCompatActivity() {
         outState.putBoolean(PREFER_RAW, preferRaw)
         outState.putBoolean(RATING_EDITOR_OPEN, ratingEditorOpen)
         outState.putBoolean(INFO_OPEN, infoSheet?.isShowing == true)
+        outState.putBoolean(FUJI_EDITOR_OPEN, developmentSheet != null)
+        outState.putString(FUJI_EDITOR_SELECTION, developmentSheet?.selectionKey)
+        outState.putIntArray(FUJI_EDITOR_ADJUSTMENTS, developmentSheet?.savedAdjustments)
         outState.putBoolean(HIGH_QUALITY, highQualityPosition != RecyclerView.NO_POSITION)
         (pager.adapter as? ViewerAdapter)?.currentVideoState()?.let { video ->
             outState.putLong(VIDEO_POSITION, video.positionMs)
@@ -490,6 +561,7 @@ class ImageViewerActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         infoSheet?.dismiss()
+        developmentSheet?.dismiss()
         pageChanges?.let(pager::unregisterOnPageChangeCallback)
         pager.adapter = null
         rejectionNotice?.dismiss()
@@ -504,6 +576,9 @@ class ImageViewerActivity : AppCompatActivity() {
         private const val REJECTED_ONLY = "rejected_only"
         private const val RATING_EDITOR_OPEN = "rating_editor_open"
         private const val INFO_OPEN = "media_info_open"
+        private const val FUJI_EDITOR_OPEN = "fuji_editor_open"
+        private const val FUJI_EDITOR_SELECTION = "fuji_editor_selection"
+        private const val FUJI_EDITOR_ADJUSTMENTS = "fuji_editor_adjustments"
         private const val CURRENT_MEDIA = "current_photo"
         private const val CURRENT_POSITION = "current_position"
         private const val CONTROLS_VISIBLE = "controls_visible"

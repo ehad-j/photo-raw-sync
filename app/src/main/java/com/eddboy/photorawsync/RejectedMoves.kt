@@ -29,12 +29,14 @@ internal class RejectedMoves(
     context: Context,
     private val ratings: GalleryRatings = GalleryRatings.get(context)
 ) {
+    private val pairedSave = FujiPairSave(context.applicationContext)
     private val resolver = context.contentResolver
     private val documents = FolderDocuments(resolver)
 
     suspend fun reject(folder: Uri, item: GalleryItem): GalleryItem = withContext(Dispatchers.IO) {
         destinationOperations.withLock {
             try {
+                pairedSave.recoverLocked(folder)
                 val root = directory(folder, DocumentsContract.getTreeDocumentId(folder))
                 if (item.files.filterNot(MediaDocument::inRejectedFolder).any { !supportsMove(it) }) {
                     throw RejectedMoveException(R.string.cull_move_unsupported)
@@ -50,6 +52,7 @@ internal class RejectedMoves(
     suspend fun move(folder: Uri, items: List<GalleryItem>): RejectedMoveSummary = withContext(Dispatchers.IO) {
         destinationOperations.withLock {
             try {
+                pairedSave.recoverLocked(folder)
                 val pending = items.filter { it.rejected && !it.archived }
                 if (pending.isEmpty()) return@withLock RejectedMoveSummary(0, 0, null)
                 val root = directory(folder, DocumentsContract.getTreeDocumentId(folder))
@@ -83,6 +86,7 @@ internal class RejectedMoves(
     suspend fun restore(folder: Uri, item: GalleryItem): GalleryItem = withContext(Dispatchers.IO) {
         destinationOperations.withLock {
             try {
+                pairedSave.recoverLocked(folder)
                 val root = directory(folder, DocumentsContract.getTreeDocumentId(folder))
                 transfer(folder, item, archive(folder, root, create = false), root, intoArchive = false)
             } finally {

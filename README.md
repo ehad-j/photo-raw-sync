@@ -8,6 +8,7 @@ PhotoRawSync is an Android app for importing original photos and videos from a c
 - Scan the selected folder and its subfolders. Approve all of `DCIM` to import across camera folders, or select a single subfolder to limit the import. Manual folder selection works with any folder Android lets you open.
 - Copy original files into a phone folder you choose. PhotoRawSync compares file contents to recognize repeat imports and adds a numbered suffix when different files share a filename.
 - Review photos and videos with zoom, JPEG/RAW switching, **HQ** previews, and file information.
+- Develop supported RAW files with a connected camera and save the result as a paired or standalone JPEG.
 - Rate files from one to five stars. Reject items into `_rejected`, restore them, or permanently delete them from the Rejected gallery.
 - Adapt the layout to the available window width. Folder controls stack on narrow screens and sit side by side on wider foldable and tablet screens.
 
@@ -36,6 +37,15 @@ PhotoRawSync copies files Android identifies as photos or videos. It also import
 - Choose **View info** from the same menu to open the bottom sheet for the active JPEG, RAW, or video. It shows the filename, format, file size, original dimensions, and the resolution the viewer has loaded. Camera body, lens, focal length, shutter speed, aperture, and ISO appear when readable EXIF data is available. The sheet shows the recorded date and time when available and the file’s modified time as a fallback.
 - Tap **HQ** in the top right to load a JPEG at full resolution or an embedded RAF preview at its original size. HQ keeps your zoom and turns off when you change photos. Other RAW previews depend on Android and the storage provider.
 - Video tiles show a play icon and a file format label. Tap a tile to watch the video with playback and seeking controls. Playback depends on the device’s supported codecs.
+
+### Develop RAW with a camera
+
+Camera-assisted development currently supports X-T30 II RAF files over USB.
+
+1. Connect the camera to your phone with a USB data cable in **USB RAW CONV./BACKUP RESTORE** mode. Open a RAF or JPEG/RAW pair in the Gallery, then choose **Develop RAW with camera** from the three-dot menu. Allow USB access when Android asks.
+2. The editor fills **Film Simulation** and the other adjustments from the RAW. **Custom camera profile** lists C1–C7 and selects a saved profile if exactly one named profile matches the as-shot settings. Otherwise, the field stays blank. Pick a profile to apply its recipe, change **Film Simulation** independently, or use **Reset to As Shot** to restore the original settings. Reopening an edited RAF restores your saved adjustments.
+3. Tap **Preview** to see the camera-rendered JPEG fullscreen. Pinch to zoom, or tap **HQ** when available to load the preview at its native size.
+4. Tap **Save** to store the development settings in the RAF and replace its paired JPEG. If the RAF has no JPEG and the pairing is unambiguous, the app creates one. The **JPEG | RAW** toggle shows the developed JPEG and the original RAW capture preview. **Save as copy** exports a separate JPEG and keeps the existing pair intact.
 
 ### Reject and delete
 

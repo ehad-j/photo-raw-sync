@@ -23,6 +23,8 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowContentResolver
 import java.io.File
 import java.io.FileNotFoundException
+import java.io.RandomAccessFile
+import java.nio.ByteBuffer
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [29], manifest = Config.NONE)
@@ -239,6 +241,161 @@ class MediaImporterTest {
         val gallery = images.list(destination)
         assertEquals(8, gallery.size)
         assertEquals(ambiguous + standalone, gallery.filter { it.rawAlternative == null }.map { it.primary.name }.toSet())
+    }
+
+    @Test
+    fun developedJpegCopiesStayStandaloneAndPreserveBothFilesInTheOriginalPair() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val phone = files.newFolder("phone")
+        val sourceRaw = phone.resolve("DSCF0001.RAF").apply { writeText("original raw") }
+        val pairedJpeg = phone.resolve("DSCF0001.JPG").apply { writeText("original jpeg") }
+        val unrelatedRaw = phone.resolve("dscf0001-classic-chrome.DNG").apply { writeText("other raw") }
+        val render = files.newFile("render.jpg").apply { writeText("developed jpeg") }
+        registerTestDocuments(context)
+        val destination = DocumentsContract.buildTreeDocumentUri(AUTHORITY, "phone")
+        val images = GalleryImages(context)
+        val raw = requireNotNull(images.list(destination).single { it.primary.name == pairedJpeg.name }.rawAlternative)
+        val settings = FujiFilmSimulation.CLASSIC_CHROME.settings()
+        val exporter = FujiJpegExporter(context)
+
+        val first = exporter.saveCopy(destination, raw, settings, render)
+        val second = exporter.saveCopy(destination, raw, settings, render)
+
+        assertEquals("DSCF0001-classic-chrome (2).jpg", first)
+        assertEquals("DSCF0001-classic-chrome (3).jpg", second)
+        assertEquals("original raw", sourceRaw.readText())
+        assertEquals("original jpeg", pairedJpeg.readText())
+        assertEquals("other raw", unrelatedRaw.readText())
+        assertEquals(render.readText(), phone.resolve(first).readText())
+        assertEquals(render.readText(), phone.resolve(second).readText())
+        val gallery = images.list(destination)
+        assertEquals(sourceRaw.name, gallery.single { it.primary.name == pairedJpeg.name }.rawAlternative?.name)
+        assertEquals(setOf(unrelatedRaw.name, first, second), gallery.filter { it.rawAlternative == null }
+            .map { it.primary.name }.toSet())
+    }
+
+    @Test
+    fun cameraSaveReplacesTheJpegAndReopensTheRawWithSavedSettings() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val card = files.newFolder("card")
+        val phone = files.newFolder("phone")
+        val original = testRaf(withCameraXmp = true)
+        card.resolve("shot.RAF").writeBytes(original)
+        card.resolve("shot.JPG").writeText("original JPEG")
+        registerTestDocuments(context)
+        val source = DocumentsContract.buildTreeDocumentUri(AUTHORITY, "card")
+        val destination = DocumentsContract.buildTreeDocumentUri(AUTHORITY, "phone")
+        val importer = MediaImporter(context)
+        importer.sync(source, destination) {}
+        val images = GalleryImages(context)
+        val item = images.list(destination).single()
+        val ratings = GalleryRatings.get(context)
+        ratings.toggleRating(destination, item, 4).await()
+        val writer = FujiPairSave(context)
+        val acros = FujiSavedEdit("ACROS", FujiFilmSimulation.ACROS.settings().profileCells)
+
+        val updated = "camera render".byteInputStream().use {
+            writer.save(destination, item, requireNotNull(item.rawAlternative), it, acros)
+        }
+        val raw = phone.resolve("shot.RAF")
+        assertEquals("shot.JPG", updated.variant(false).name)
+        assertEquals("shot.RAF", updated.variant(true).name)
+        assertEquals("camera render", phone.resolve("shot.JPG").readText())
+        assertEquals(4, ratings.applyTo(destination, images.list(destination)).single().rating)
+        assertEquals(acros, RandomAccessFile(raw, "r").use { FujiRafEdits.read(it.channel) })
+        assertEquals(original.size.toLong(), raw.length())
+        assertTrue(raw.readBytes().toString(Charsets.ISO_8859_1).contains("camera:Mode=\"Original\""))
+        assertTrue(raw.readBytes().takeLast(32).toByteArray().contentEquals(original.takeLast(32).toByteArray()))
+        assertTrue(card.resolve("shot.RAF").readBytes().contentEquals(original))
+
+        val editedSize = raw.length()
+        val chrome = FujiSavedEdit("CLASSIC_CHROME", FujiFilmSimulation.CLASSIC_CHROME.settings().profileCells)
+        "revised render".byteInputStream().use {
+            writer.save(destination, updated, requireNotNull(updated.rawAlternative), it, chrome)
+        }
+        assertEquals(editedSize, raw.length())
+        assertEquals(chrome, RandomAccessFile(raw, "r").use { FujiRafEdits.read(it.channel) })
+        importer.clearDeletedHistory()
+        assertEquals(2, importer.sync(source, destination, skipDeletedFiles = false) {}.skipped)
+        assertEquals(setOf("shot.RAF", "shot.JPG"), phone.list()!!.toSet())
+    }
+
+    @Test
+    fun cameraSaveRestoresBothOriginalsAfterAnInterruptedRollback() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val phone = files.newFolder("phone")
+        val original = testRaf()
+        phone.resolve("shot.RAF").writeBytes(original)
+        phone.resolve("shot.JPG").writeText("original JPEG")
+        var blockRestoration = true
+        registerTestDocuments(context, rejectRename = { file, name ->
+            (file.name.endsWith("-jpeg.stage") && name == "shot.JPG") ||
+                (blockRestoration && file.name.endsWith(".backup") && name == "shot.JPG")
+        })
+        val destination = DocumentsContract.buildTreeDocumentUri(AUTHORITY, "phone")
+        val images = GalleryImages(context)
+        val item = images.list(destination).single()
+        val edit = FujiSavedEdit("ACROS", mapOf(8 to 12))
+
+        val failure = runCatching {
+            "camera render".byteInputStream().use {
+                FujiPairSave(context).save(destination, item, requireNotNull(item.rawAlternative), it, edit)
+            }
+        }.exceptionOrNull()
+        assertTrue("Expected a provider failure, got $failure", failure != null)
+        assertTrue("Recovery must retain the original JPEG", phone.list()!!.any { it.endsWith("-jpeg.backup") })
+
+        blockRestoration = false
+        val restored = images.list(destination).single()
+        assertEquals("shot.RAF", restored.rawAlternative?.name)
+        assertTrue(phone.resolve("shot.RAF").readBytes().contentEquals(original))
+        assertEquals("original JPEG", phone.resolve("shot.JPG").readText())
+        assertEquals(setOf("shot.RAF", "shot.JPG"), phone.list()!!.toSet())
+    }
+
+    @Test
+    fun cameraSaveCreatesAPairedJpegForAStandaloneRaf() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val phone = files.newFolder("phone")
+        phone.resolve("shot.RAF").writeBytes(testRaf())
+        registerTestDocuments(context)
+        val destination = DocumentsContract.buildTreeDocumentUri(AUTHORITY, "phone")
+        val images = GalleryImages(context)
+        val raw = images.list(destination).single()
+
+        "camera render".byteInputStream().use {
+            FujiPairSave(context).save(destination, raw, raw.primary, it, FujiSavedEdit("as-shot", emptyMap()))
+        }
+
+        val pair = images.list(destination).single()
+        assertEquals("shot.jpg", pair.primary.name)
+        assertEquals("shot.RAF", pair.rawAlternative?.name)
+    }
+
+    private fun testRaf(withCameraXmp: Boolean = false): ByteArray {
+        val cameraXmp = if (withCameraXmp) {
+            val payload = ("http://ns.adobe.com/xap/1.0/\u0000" +
+                """<x:xmpmeta><rdf:RDF><rdf:Description xmlns:camera="urn:camera" camera:Mode="Original"/></rdf:RDF></x:xmpmeta>""" +
+                " ".repeat(600) + "<?xpacket end='w'?>\u0000").toByteArray()
+            ByteBuffer.allocate(4 + payload.size).putShort(0xffe1.toShort())
+                .putShort((payload.size + 2).toShort()).put(payload).array()
+        } else byteArrayOf()
+        val jpeg = byteArrayOf(0xff.toByte(), 0xd8.toByte(), 0xff.toByte(), 0xe1.toByte(), 0, 4, 1, 2) +
+            cameraXmp + byteArrayOf(0xff.toByte(), 0xda.toByte(), 0, 2, 0, 0xff.toByte(), 0xd9.toByte())
+        val headerSize = 148
+        val metadata = headerSize + jpeg.size + 16
+        val sensor = metadata + 8
+        return ByteBuffer.allocate(sensor + 32).apply {
+            put("FUJIFILMCCD-RAW ".toByteArray())
+            position(28)
+            put("X-T30 II".toByteArray())
+            position(84)
+            putInt(headerSize).putInt(jpeg.size).putInt(metadata).putInt(8).putInt(sensor).putInt(32)
+            position(headerSize)
+            put(jpeg)
+            position(sensor)
+            put(ByteArray(32) { it.toByte() })
+        }.array()
     }
 
     @Test
@@ -663,9 +820,10 @@ class MediaImporterTest {
         context: Context,
         omitSizes: Boolean = false,
         rejectDelete: (File) -> Boolean = { false },
+        rejectRename: (File, String) -> Boolean = { _, _ -> false },
         rejectMove: (File, File) -> Boolean = { _, _ -> false }
     ) {
-        val provider = TestDocuments(files.root, rejectDelete, rejectMove, omitSizes)
+        val provider = TestDocuments(files.root, rejectDelete, rejectMove, rejectRename, omitSizes)
         provider.attachInfo(context, ProviderInfo().apply {
             authority = AUTHORITY
             packageName = context.packageName
@@ -681,6 +839,7 @@ class MediaImporterTest {
         private val root: File,
         private val rejectDelete: (File) -> Boolean,
         private val rejectMove: (File, File) -> Boolean,
+        private val rejectRename: (File, String) -> Boolean,
         private val omitSizes: Boolean
     ) : DocumentsProvider() {
         override fun onCreate(): Boolean = true
@@ -734,7 +893,9 @@ class MediaImporterTest {
         override fun renameDocument(documentId: String, displayName: String): String {
             val file = root.resolve(documentId)
             val renamed = file.resolveSibling(displayName)
-            check(!renamed.exists() && file.renameTo(renamed))
+            if (rejectRename(file, displayName) || renamed.exists() || !file.renameTo(renamed)) {
+                throw FileNotFoundException("Rename unavailable")
+            }
             return id(renamed)
         }
 
@@ -752,7 +913,7 @@ class MediaImporterTest {
                             Document.COLUMN_LAST_MODIFIED -> file.lastModified()
                             Document.COLUMN_FLAGS -> if (file.isDirectory) {
                                 Document.FLAG_DIR_SUPPORTS_CREATE
-                            } else Document.FLAG_SUPPORTS_MOVE or Document.FLAG_SUPPORTS_DELETE
+                            } else Document.FLAG_SUPPORTS_MOVE or Document.FLAG_SUPPORTS_DELETE or Document.FLAG_SUPPORTS_RENAME
                             else -> null
                         })
                     }

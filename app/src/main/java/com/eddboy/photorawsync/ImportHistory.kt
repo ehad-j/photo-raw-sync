@@ -8,7 +8,7 @@ import androidx.core.database.sqlite.transaction
 import java.io.IOException
 
 internal class ImportHistory(context: Context) :
-    SQLiteOpenHelper(context, "import_history.db", null, 3) {
+    SQLiteOpenHelper(context, "import_history.db", null, 4) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -25,6 +25,7 @@ internal class ImportHistory(context: Context) :
             )
             """.trimIndent()
         )
+        createReplacements(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -34,6 +35,54 @@ internal class ImportHistory(context: Context) :
         }
         if (oldVersion < 3) {
             db.execSQL("ALTER TABLE imports ADD COLUMN skip_missing INTEGER NOT NULL DEFAULT 1")
+        }
+        if (oldVersion < 4) createReplacements(db)
+    }
+
+    private fun createReplacements(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE replacements (
+                destination TEXT NOT NULL,
+                original_digest TEXT NOT NULL,
+                edited_digest TEXT NOT NULL,
+                edited_size INTEGER NOT NULL,
+                PRIMARY KEY (destination, edited_digest, original_digest)
+            )
+            """.trimIndent()
+        )
+    }
+
+    fun replacements(destination: String): Map<String, List<EditedImport>> = readableDatabase.rawQuery(
+        "SELECT original_digest, edited_digest, edited_size FROM replacements WHERE destination = ?",
+        arrayOf(destination)
+    ).use { cursor ->
+        buildList {
+            while (cursor.moveToNext()) add(cursor.getString(1) to EditedImport(cursor.getString(0), cursor.getLong(2)))
+        }.groupBy({ it.first }, { it.second })
+    }
+
+    fun rememberReplacement(destination: String, name: String, original: String, edited: String, size: Long) {
+        if (original == edited) return
+        writableDatabase.transaction {
+            insertWithOnConflict("imports", null, ContentValues().apply {
+                put("destination", destination)
+                put("digest", original)
+                put("original_name", name)
+                put("imported", 1)
+            }, SQLiteDatabase.CONFLICT_IGNORE)
+            execSQL(
+                """
+                INSERT OR IGNORE INTO replacements (destination, original_digest, edited_digest, edited_size)
+                SELECT destination, original_digest, ?, ? FROM replacements
+                WHERE destination = ? AND edited_digest = ? AND original_digest != ?
+                """.trimIndent(),
+                arrayOf<Any>(edited, size, destination, original, edited)
+            )
+            execSQL(
+                "INSERT OR IGNORE INTO replacements VALUES (?, ?, ?, ?)",
+                arrayOf<Any>(destination, original, edited, size)
+            )
         }
     }
 
@@ -151,6 +200,8 @@ internal class ImportHistory(context: Context) :
         db.delete("imports", "destination = ? AND digest = ? AND imported = 0", key)
     }
 }
+
+internal data class EditedImport(val originalDigest: String, val size: Long)
 
 internal data class PendingImport(
     val digest: String,

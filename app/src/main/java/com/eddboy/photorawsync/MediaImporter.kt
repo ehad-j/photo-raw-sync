@@ -37,6 +37,9 @@ internal class MediaImporter(private val context: Context) {
         skipDeletedFiles: Boolean = true,
         onProgress: (ImportProgress) -> Unit
     ): ImportProgress = destinationOperations.withLock {
+        folderOperation("Couldn’t recover a pending RAW save in the phone folder.") {
+            FujiPairSave(context).recoverLocked(destination)
+        }
         ImportHistory(context).use { history ->
             syncFolders(source, destination, history, skipDeletedFiles, onProgress)
         }
@@ -93,6 +96,7 @@ internal class MediaImporter(private val context: Context) {
         }
 
         val clearedDigests = history.clearedDigests(destinationKey)
+        val replacements = history.replacements(destinationKey)
         var presentDigests: MutableSet<String>? = null
         var archivedDigests: Set<String>? = null
 
@@ -121,14 +125,14 @@ internal class MediaImporter(private val context: Context) {
                 val alreadyInHistoryOrRoot = if (skipDeletedFiles && !wasCleared) {
                     history.contains(destinationKey, digest)
                 } else {
-                    val existing = presentDigests ?: fingerprintDestination(destinationFiles.values, media).also {
+                    val existing = presentDigests ?: fingerprintDestination(destinationFiles.values, media, replacements).also {
                         presentDigests = it
                     }
                     digest in existing
                 }
                 val alreadyImported = alreadyInHistoryOrRoot || run {
                     val existingArchives = archivedDigests ?: fingerprintArchives(
-                        destination, destinationFiles.values, media
+                        destination, destinationFiles.values, media, replacements
                     ).also { archivedDigests = it }
                     digest in existingArchives
                 }
@@ -170,26 +174,31 @@ internal class MediaImporter(private val context: Context) {
     private suspend fun fingerprintArchives(
         folder: Uri,
         destinationFiles: Collection<MediaDocument>,
-        sourceFiles: List<MediaDocument>
+        sourceFiles: List<MediaDocument>,
+        replacements: Map<String, List<EditedImport>>
     ): Set<String> {
         val archive = destinationFiles.rejectedDirectory() ?: return emptySet()
         val archivedFiles = folderOperation("Couldn’t check existing files in _rejected.") {
             documents.children(folder, DocumentsContract.getDocumentId(archive.uri))
         }
-        return fingerprintDestination(archivedFiles, sourceFiles)
+        return fingerprintDestination(archivedFiles, sourceFiles, replacements)
     }
 
     private suspend fun fingerprintDestination(
         destinationFiles: Collection<MediaDocument>,
-        sourceFiles: List<MediaDocument>
+        sourceFiles: List<MediaDocument>,
+        replacements: Map<String, List<EditedImport>>
     ): MutableSet<String> = folderOperation("Couldn’t check existing files in the phone folder.") {
         val sourceSizes = sourceFiles.mapTo(mutableSetOf()) { it.size }
+        replacements.values.flatten().mapTo(sourceSizes) { it.size }
         val digests = mutableSetOf<String>()
         for (document in destinationFiles) {
             if (document.mime == Document.MIME_TYPE_DIR) continue
             if (document.isTemporary) continue
             if (document.size != null && null !in sourceSizes && document.size !in sourceSizes) continue
-            digests.add(fingerprintMedia(resolver, document))
+            val digest = fingerprintMedia(resolver, document)
+            digests.add(digest)
+            replacements[digest]?.forEach { digests.add(it.originalDigest) }
         }
         digests
     }
@@ -251,25 +260,13 @@ internal class MediaImporter(private val context: Context) {
     }
 
     private fun publish(staging: Uri, originalName: String, existingNames: Set<String>): MediaDocument {
-        val name = availableName(originalName, existingNames)
+        val name = availableDocumentName(originalName, existingNames)
         val uri = DocumentsContract.renameDocument(resolver, staging, name)
             ?: throw IOException("Could not publish the completed file")
         val displayName = resolver.query(uri, arrayOf(Document.COLUMN_DISPLAY_NAME), null, null)
             ?.use { if (it.moveToFirst()) it.getString(0) else null }
             ?: name
         return MediaDocument(uri, displayName, "", null)
-    }
-
-    private fun availableName(name: String, existingNames: Set<String>): String {
-        if (name.lowercase(Locale.ROOT) !in existingNames) return name
-        val stem = name.substringBeforeLast('.', name)
-        val suffix = name.removePrefix(stem)
-        var number = 2
-        while (true) {
-            val candidate = "$stem ($number)$suffix"
-            if (candidate.lowercase(Locale.ROOT) !in existingNames) return candidate
-            number++
-        }
     }
 
     private suspend fun scanMedia(tree: Uri, rootId: String, destination: Uri): List<MediaDocument> {

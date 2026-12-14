@@ -88,3 +88,15 @@ internal fun Collection<MediaDocument>.rejectedDirectory(): MediaDocument? =
     singleOrNull { it.name == REJECTED_FOLDER_NAME && it.mime == Document.MIME_TYPE_DIR }
 
 internal const val IMPORT_STAGING_PREFIX = ".photorawsync-"
+
+internal fun availableDocumentName(name: String, existingNames: Set<String>): String {
+    if (name.lowercase(Locale.ROOT) !in existingNames) return name
+    val stem = name.substringBeforeLast('.', name)
+    val suffix = name.removePrefix(stem)
+    var number = 2
+    while (true) {
+        val candidate = "$stem ($number)$suffix"
+        if (candidate.lowercase(Locale.ROOT) !in existingNames) return candidate
+        number++
+    }
+}
