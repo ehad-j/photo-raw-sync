@@ -2,9 +2,11 @@
 
 ## Current workflow
 
-**Develop RAW with camera** opens a sidebar from the viewer’s three-dot menu. The editor loads the RAW’s **As Shot** values and names the matching camera recipe when exactly one saved recipe matches. It exposes output size and quality, push/pull, dynamic range, Film Simulation, white balance, tone, and detail settings. **Preview** opens a full-screen view with pinch zoom, **Close**, and **HQ** when the preview is downsampled. The translucent footer contains **Save as copy**, which exports a standalone JPEG, and **Save**, which updates the RAF’s development metadata and replaces the paired JPEG. Reopening the editor restores the saved settings.
+**Develop RAW with camera** opens a sidebar from the viewer’s three-dot menu. **Film Simulation** and the other adjustments populate from the RAW’s as-shot profile. The separate **Custom camera profile** dropdown lists C1–C7 and preselects a unique named match. The profile field stays blank when there is no match. Applying a profile updates the recipe settings. Changing Film Simulation preserves the other adjustments, and **Reset to As Shot** restores the original settings.
 
-The X-T30 II and Z Fold 6 produced 6240 × 4160 JPEGs with Classic Chrome and ACROS. A later device test preselected the matching **C3** recipe and verified that changing the size to **M 3:2** exported a 4416 × 2944 JPEG. [Viewer](app/src/main/java/com/eddboy/photorawsync/ImageViewerActivity.kt) · [Development sidebar](app/src/main/java/com/eddboy/photorawsync/FujiDevelopmentSheet.kt) · [Camera conversion](app/src/main/java/com/eddboy/photorawsync/FujiRawConversion.kt) · [JPEG export](app/src/main/java/com/eddboy/photorawsync/FujiJpegExporter.kt)
+**Preview** opens a fullscreen view with pinch zoom, **Close**, and **HQ** when the preview is downsampled. The footer contains **Save as copy**, which exports a standalone JPEG, and **Save**, which updates the RAF’s development metadata and replaces the paired JPEG. Reopening the editor restores the saved settings.
+
+The X-T30 II and Z Fold 6 produced 6240 × 4160 JPEGs with Classic Chrome and ACROS. Changing the size to **M 3:2** produced a 4416 × 2944 JPEG. A paired save restored **Velvia / Vivid** when reopened, and LibRaw decoded identical sensor samples before and after the save. A later test selected **C1** with Classic Chrome, changed Film Simulation to **Provia / Standard** while keeping C1 and the image size, then restored **C3** and **Pro Neg. Std** with **Reset to As Shot**. [Viewer](app/src/main/java/com/eddboy/photorawsync/ImageViewerActivity.kt) · [Development sidebar](app/src/main/java/com/eddboy/photorawsync/FujiDevelopmentSheet.kt) · [Camera conversion](app/src/main/java/com/eddboy/photorawsync/FujiRawConversion.kt) · [JPEG export](app/src/main/java/com/eddboy/photorawsync/FujiJpegExporter.kt)
 
 ## 1. Full-screen Preview
 
@@ -33,6 +35,7 @@ The recipe properties are absent from the device-info property list on this firm
 
 ## Verification
 
+- Open an as-shot RAW with a unique named profile and another without one. Check that Film Simulation and the other settings populate in both cases, and that the profile field is blank for the unmatched RAW. Apply a C-slot, change Film Simulation independently, then reset to confirm the original settings return.
 - On the Fold cover and inner screens, open Preview, check that it fills the screen and fits the photo, and close it with both Close and Back. Verify that the editor retains the current settings.
 - Use **Save as copy** and check that it adds a separate JPEG while both original files retain their checksums. Repeat to verify collision-safe names.
 - Use **Save** on a pair and on a standalone RAF. Check the JPEG filename and dimensions, the Gallery item count, and both directions of the **JPEG | RAW** toggle. Verify the updated RAF reopens with the new development information and that its sensor data and capture metadata are intact.

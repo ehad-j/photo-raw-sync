@@ -22,6 +22,7 @@ Production Kotlin files are under `app/src/main/java/com/eddboy/photorawsync/`.
 - `ViewerVideoPage.kt` plays destination video URIs with Media3. Only the selected, attached video page starts a player. Leaving that page or stopping the activity releases playback resources.
 - `ImportHistory.kt` manages the SQLite copy journal in `import_history.db`. `RejectedMoves.kt` handles archive moves and restoration, and `RejectedDeletes.kt` handles permanent deletion.
 - `SyncSettingsDialog.kt` contains the deleted-files switch and history-clear confirmation. The home and Settings layouts are in `app/src/main/res/layout/`.
+- `FujiDevelopmentSheet.kt` binds the custom profile menu, and `FujiAdjustmentPanel.kt` binds Film Simulation and the other adjustments. `FujiCameraRecipes.kt` reads camera slots, `FujiRawConversion.kt` handles camera rendering, and `FujiFullscreenPreview.kt` hosts the rendered JPEG and save actions.
 
 ## Storage and sync behavior
 
@@ -69,6 +70,9 @@ Run the Gradle wrapper from the project root. Use `.\gradlew.bat` on Windows. Th
 
 ## RAW rendering
 
-**Develop RAW with camera** uses the X-T30 II over USB. **Save** stores the applied settings in versioned XMP inside the RAF’s embedded JPEG and replaces its paired JPEG at the same filename. The original capture preview and sensor data stay in the RAF. **Save as copy** exports a standalone JPEG. `FujiPairSave.kt` stages and verifies both files, journals the replacement, and recovers interrupted saves before the destination is used again.
+- **Develop RAW with camera** uses the X-T30 II over USB in **USB RAW CONV./BACKUP RESTORE** mode. Read C1–C7 without writing recipe values or changing live shooting settings. Restore the temporary USB slot selector after the reads.
+- Populate **Film Simulation** and the other adjustments from the RAW. Show a matching **Custom camera profile** when exactly one named slot matches the as-shot values. Leave the profile field blank for missing or ambiguous matches. Applying a profile sets its recipe values while preserving output and exposure overrides. Changing Film Simulation changes that setting alone. **Reset to As Shot** clears the overrides.
+- **Save** stores the applied settings in versioned XMP inside the RAF’s embedded JPEG and replaces its paired JPEG at the same filename. The original capture preview and sensor data stay in the RAF. Reopening the editor restores saved overrides from the XMP. **Save as copy** exports a standalone JPEG. `FujiPairSave.kt` stages and verifies both files, journals the replacement, and recovers interrupted saves before the destination is used again.
+- Use a physical phone and camera to verify both dropdowns. Check a matching RAW and an unmatched RAW, then change Film Simulation with a profile selected and confirm the profile and other values stay selected. Verify that **Reset to As Shot** and reopening a saved edit restore the expected values.
 
 RAF previews, including HQ, use the camera-rendered embedded JPEG with its Film Simulation. Full-resolution sensor decoding would need a dedicated decoder such as LibRaw. Verify camera and compression coverage, render time, and peak memory on a physical device before adding it.
