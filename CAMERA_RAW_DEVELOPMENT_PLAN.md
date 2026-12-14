@@ -1,42 +1,38 @@
 # Camera RAW development plan
 
-## Goal
+## Current workflow
 
-Open **Develop RAW with camera** from the viewer’s three-dot menu to choose a recipe, preview the camera’s rendering, and export a full-resolution JPEG. Prioritize the user’s named camera recipes and also offer the camera’s built-in Film Simulations.
+**Develop RAW with camera** opens a sidebar from the viewer’s three-dot menu. The editor loads the RAW’s **As Shot** values and names the matching camera recipe when exactly one saved recipe matches. It exposes output size and quality, push/pull, dynamic range, Film Simulation, white balance, tone, and detail settings. Preview currently opens a smaller dialog. Save currently exports a new, separately named JPEG.
 
-The X-T30 II and Z Fold 6 already produced 6240 × 4160 JPEGs with Classic Chrome and ACROS. The current implementation offers those two choices and exports immediately after selection. [Viewer entry point](app/src/main/java/com/eddboy/photorawsync/ImageViewerActivity.kt) · [Camera conversion](app/src/main/java/com/eddboy/photorawsync/FujiRawConversion.kt) · [JPEG export](app/src/main/java/com/eddboy/photorawsync/FujiJpegExporter.kt)
+The X-T30 II and Z Fold 6 produced 6240 × 4160 JPEGs with Classic Chrome and ACROS. A later device test preselected the matching **C3** recipe and verified that changing the size to **M 3:2** exported a 4416 × 2944 JPEG. [Viewer](app/src/main/java/com/eddboy/photorawsync/ImageViewerActivity.kt) · [Development sidebar](app/src/main/java/com/eddboy/photorawsync/FujiDevelopmentSheet.kt) · [Camera conversion](app/src/main/java/com/eddboy/photorawsync/FujiRawConversion.kt) · [JPEG export](app/src/main/java/com/eddboy/photorawsync/FujiJpegExporter.kt)
 
-## 1. Verify read-only access to camera recipes
+## 1. Make Preview full-screen
 
-The X-T30 II provides seven custom settings banks, C1–C7. Each bank can hold a custom name and settings such as Film Simulation, white balance, and tone. [X-T30 II custom settings and Film Simulations](https://app.fujifilm-dsc.com/en-int/manual/x-t30-2/menu_shooting/image_quality_setting/index.html)
+- Open the camera-rendered preview in a full-screen viewer with a visible **Close** button. Fit the whole image on screen by default. Back and Close return to the same sidebar selection, adjustments, and scroll position.
+- Keep the rendered JPEG temporary until the user saves. Reuse it for either save action when the RAW and settings still match. A settings change invalidates the cached render. Keep the edit available if the camera is unplugged or rendering fails so the user can retry.
 
-Verified on the physical X-T30 II running firmware 2.04 in **USB RAW CONV./BACKUP RESTORE** mode. The Fold read all seven banks twice. C1–C6 returned names, C7 returned a blank name, and each returned 23 setting values. Both passes matched. The USB slot selector returned to its original value and all nine sampled live shooting properties matched their initial values. A blank name alone is insufficient to identify an empty bank. [X-T30 II firmware 2.04 recipe protocol observations](https://github.com/cc519979682-cyber/fuji-xt30ii-webusb)
+## 2. Add Save as copy
 
-- The recipe properties are absent from the device-info property list on firmware 2.04. After verifying model and USB mode, query the recipe name (`0xD18D`) and settings (`0xD18E`–`0xD1A4`) directly. Snapshot the temporary USB slot selector (`0xD18C`), select each slot for the query, and restore the original selector at the end. [PTP recipe read flow](https://github.com/ILFforever/fujifilm-ptp-recipes/blob/main/docs/protocol.md#8-read-flow)
-- Treat saved camera banks and active shooting settings as read-only. Work from a copy of each recipe. The USB selector controls which slot a read targets. **Preview** and **Save** operate on the temporary conversion profile and generated JPEG so the saved banks and active shooting settings stay intact.
-- Map the recipe’s verified, RAW-compatible image settings to the camera’s temporary conversion profile. Surface any settings that cannot be applied so a partial render is clear. Verify a recipe with a visible setting beyond its Film Simulation to distinguish a full recipe from a base simulation.
-- If this model or mode cannot expose the banks through read-only access, show that status and keep the built-in choices available. A phone-local recipe can be considered separately.
+- Add **Save as copy** alongside **Preview** and **Save**. Keep the actions accessible on both Fold screens.
+- Export the rendered JPEG under a distinct, collision-safe name beside the RAW. The copy appears as a standalone gallery item. Preserve the original RAF, its paired JPEG, and their gallery association.
+- Reuse the existing JPEG export and collision-handling behavior for this action.
 
-## 2. Build the sidebar and connect Save
+## 3. Save edits into the existing RAW and JPEG pair
 
-- Open a scrollable right-side panel over the viewer. Close it by swiping it toward the right edge, tapping **Close**, or pressing Back. The panel handles its dismissal gesture while the viewer is open on the same RAF.
-- Put named recipes first in the **Film Simulation** dropdown under **Camera recipes**. Display each recipe’s name and slot, such as **C3 · Night Street**. Use the slot number for unnamed recipes and omit a slot when the camera reliably identifies it as empty. Put **Built-in Film Simulations** below them. Start that group with Classic Chrome and ACROS and add options as they are verified on the connected model.
-- Keep **Preview** and **Save** side by side in a fixed footer. Give the controls enough width on the Fold cover screen and leave more of the image visible on the inner screen.
-- Use one typed settings model for the selected recipe and any per-image adjustments. Keep the controls scrollable so that white balance, exposure compensation, and tone can be added without changing the export flow.
+- **Save** updates the selected phone copy of the RAF and replaces its linked JPEG at the existing filename. The Gallery continues to show one item, and the top-left **JPEG | RAW** toggle continues to open the two variants. If a RAW has no JPEG, create the matching JPEG under the same stem when the pairing is unambiguous.
+- First verify a compatible way to write the applied development information into the X-T30 II’s RAF. Preserve the original sensor data and capture metadata. Validate that the updated RAF remains readable by PhotoRawSync and a separate RAW reader. Refresh the embedded preview when the verified RAF write path supports it so the app can show the updated look in the RAW view. **Save** should report a failure if the RAF update cannot be validated. **Save as copy** remains available for JPEG-only export.
+- Stage and validate both replacements before publishing them. Retain recoverable originals until both files are published so interruption, partial failure, or retry can recover the pair. Refresh viewer and thumbnail caches and preserve ratings, rejection state, and the existing association with the original card import. Keep the original card file and saved camera presets read-only.
+- Reopen the same RAF after saving and verify that the editor loads the saved development settings. Preserve the original capture values needed to understand or revisit the edit.
 
-## 3. Add camera-rendered Preview
+## Camera recipe access
 
-- **Preview** renders the current settings on the camera and shows the result in a smaller pop-up over the viewer. Keep the output temporarily in the app cache and decode a bitmap sized to the pop-up. Previewing alone leaves the gallery and saved per-image edit intact.
-- **Save** reuses the full-resolution preview JPEG when it matches the same RAF and settings. If the selection changes or there is no matching render, Save requests a fresh conversion. Serialize camera jobs and clean up temporary files when the preview is replaced or the editor closes.
-- Keep the selection available if the camera is unplugged or conversion fails so the user can reconnect and retry.
+The X-T30 II provides seven custom settings banks, C1–C7. On firmware 2.04 in **USB RAW CONV./BACKUP RESTORE** mode, the Fold read all seven banks twice. C1–C6 returned names, C7 returned a blank name, and both passes returned the same settings. All nine sampled live shooting properties also matched. A blank name alone is insufficient to identify an empty bank. [X-T30 II custom settings and Film Simulations](https://app.fujifilm-dsc.com/en-int/manual/x-t30-2/menu_shooting/image_quality_setting/index.html) · [X-T30 II firmware 2.04 recipe protocol observations](https://github.com/cc519979682-cyber/fuji-xt30ii-webusb)
 
-## 4. Save and reopen an edit
+The recipe properties are absent from the device-info property list on this firmware. The app reads the recipe name and settings directly and restores the temporary USB slot selector after reading. Recipe and shooting settings on the camera are read-only. Rendering uses the camera’s temporary conversion profile and a generated JPEG. [PTP recipe read flow](https://github.com/ILFforever/fujifilm-ptp-recipes/blob/main/docs/protocol.md#8-read-flow)
 
-- Save a new full-resolution JPEG beside the RAF with a collision-safe name. Record a versioned per-RAF profile on the phone containing the applied settings, the recipe name and slot when applicable, and the exported JPEG name. Publish the profile after the JPEG saves successfully.
-- Keep the source RAF byte-for-byte intact so its original capture and sync identity are preserved. Reopening the editor loads the last saved settings from the profile. Fujifilm X RAW Studio likewise saves conversion profiles alongside the RAW files. [X RAW Studio workflow](https://www.fujifilm-x.com/global/stories/fujifilm-x-raw-studio-features-users-guide/)
+## Verification
 
-## Hardware verification
-
-- On the X-T30 II, confirm that the app lists populated bank names and values correctly and that two recipes with the same base Film Simulation but different settings render differently.
-- Compare the bank names, settings, and active shooting configuration before and after discovery, Preview, Save, cancellation, and reconnect. Check the RAF’s digest before and after export.
-- On the Fold cover and inner displays, verify drawer dismissal, the preview pop-up, Save with and without previewing, and the saved profile reopening correctly. Confirm the full-resolution JPEG is visible in Gallery and repeated saves use distinct filenames.
+- On the Fold cover and inner screens, open Preview, check that it fills the screen and fits the photo, and close it with both Close and Back. Verify that the editor retains the current settings.
+- Use **Save as copy** and check that it adds a separate JPEG while both original files retain their checksums. Repeat to verify collision-safe names.
+- Use **Save** on a pair and on a standalone RAF. Check the JPEG filename and dimensions, the Gallery item count, and both directions of the **JPEG | RAW** toggle. Verify the updated RAF reopens with the new development information and that its sensor data and capture metadata are intact.
+- Simulate cancellation or failure while publishing the replacements and verify recovery on retry. Confirm sync still recognizes the original card file after an in-place edit. Check that the camera’s saved recipes and live shooting settings stay intact.
