@@ -17,6 +17,7 @@ import com.google.android.material.textfield.TextInputLayout
 
 internal class FujiAdjustmentPanel(
     private val container: LinearLayout,
+    private val filmSimulation: TextInputLayout,
     private val onSelect: (FujiAdjustment, Int) -> Unit
 ) {
     private data class Choice(val value: Int?, val label: String) {
@@ -31,13 +32,23 @@ internal class FujiAdjustmentPanel(
 
     fun dismiss() = temperatureDialog?.dismiss()
 
+    init {
+        filmSimulation.hint = context.getString(R.string.fuji_film_simulation)
+        filmSimulation.isEnabled = false
+    }
+
     fun setProfile(value: FujiAsShotProfile) {
         if (profile == value) return
         profile = value
         container.removeAllViews()
         controls.clear()
+        val fields = FujiAdjustment.entries.filter { it.cell in value.cells }
+        val simulation = FujiAdjustment.FILM_SIMULATION
+        filmSimulation.isVisible = simulation in fields
+        if (simulation in fields) bindField(simulation, filmSimulation, value)
+
         val inflater = LayoutInflater.from(context)
-        FujiAdjustment.entries.filter { it.cell in value.cells }.groupBy { it.section }.forEach { (section, fields) ->
+        fields.filterNot { it == simulation }.groupBy { it.section }.forEach { (section, sectionFields) ->
             container.addView(TextView(context).apply {
                 setText(section)
                 setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_TitleSmall)
@@ -45,40 +56,44 @@ internal class FujiAdjustmentPanel(
                 val inset = (8 * resources.displayMetrics.density).toInt()
                 setPadding(0, inset, 0, inset)
             })
-            for (field in fields) {
+            for (field in sectionFields) {
                 val row = inflater.inflate(R.layout.row_fuji_adjustment, container, false) as TextInputLayout
-                val picker = row.editText as MaterialAutoCompleteTextView
-                val values = field.choices(context, value)
-                val original = value.cells.getValue(field.cell)
-                val choices = buildList<Choice> {
-                    values.forEach { (option, label) -> add(Choice(option, label)) }
-                    if (none { it.value == original } && (field != FujiAdjustment.COLOR_TEMPERATURE || original != 0)) {
-                        val label = field.valueLabel(context, original, values)
-                        add(0, Choice(original, label))
-                    }
-                    if (field == FujiAdjustment.COLOR_TEMPERATURE) {
-                        add(Choice(null, context.getString(R.string.fuji_set_temperature)))
-                    }
-                }
-                val title = if (field == FujiAdjustment.DYNAMIC_RANGE && original >= 800) R.string.fuji_hdr else field.title
-                row.hint = context.getString(title)
-                val adapter = ArrayAdapter(context, android.R.layout.simple_dropdown_item_1line, choices)
-                picker.setAdapter(adapter)
-                picker.setOnItemClickListener { _, _, position, _ ->
-                    val choice = adapter.getItem(position) ?: return@setOnItemClickListener
-                    val value = choice.value
-                    if (value != null) {
-                        onSelect(field, value)
-                    } else {
-                        val kelvin = current.getValue(field.cell)
-                        picker.setText(field.valueLabel(context, kelvin, values), false)
-                        enterTemperature(kelvin)
-                    }
-                }
-                controls[field] = row
+                bindField(field, row, value)
                 container.addView(row)
             }
         }
+    }
+
+    private fun bindField(field: FujiAdjustment, row: TextInputLayout, profile: FujiAsShotProfile) {
+        val picker = row.editText as MaterialAutoCompleteTextView
+        val values = field.choices(context, profile)
+        val original = profile.cells.getValue(field.cell)
+        val choices = buildList {
+            values.forEach { (option, label) -> add(Choice(option, label)) }
+            if (none { it.value == original } && (field != FujiAdjustment.COLOR_TEMPERATURE || original != 0)) {
+                val label = field.valueLabel(context, original, values)
+                add(0, Choice(original, label))
+            }
+            if (field == FujiAdjustment.COLOR_TEMPERATURE) {
+                add(Choice(null, context.getString(R.string.fuji_set_temperature)))
+            }
+        }
+        val title = if (field == FujiAdjustment.DYNAMIC_RANGE && original >= 800) R.string.fuji_hdr else field.title
+        row.hint = context.getString(title)
+        val adapter = ArrayAdapter(context, android.R.layout.simple_dropdown_item_1line, choices)
+        picker.setAdapter(adapter)
+        picker.setOnItemClickListener { _, _, position, _ ->
+            val choice = adapter.getItem(position) ?: return@setOnItemClickListener
+            val value = choice.value
+            if (value != null) {
+                onSelect(field, value)
+            } else {
+                val kelvin = current.getValue(field.cell)
+                picker.setText(field.valueLabel(context, kelvin, values), false)
+                enterTemperature(kelvin)
+            }
+        }
+        controls[field] = row
     }
 
     fun bind(current: Map<Int, Int>, enabled: Boolean) {

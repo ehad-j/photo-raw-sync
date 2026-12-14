@@ -44,18 +44,26 @@
             android:orientation="vertical">
 
             <com.google.android.material.textfield.TextInputLayout
+                android:id="@+id/fuji_custom_profile_row"
                 style="@style/Widget.Material3.TextInputLayout.OutlinedBox.ExposedDropdownMenu"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:hint="@string/fuji_recipe">
+                android:hint="@string/fuji_custom_camera_profile">
 
                 <com.google.android.material.textfield.MaterialAutoCompleteTextView
-                    android:id="@+id/fuji_look"
+                    android:id="@+id/fuji_custom_profile"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:inputType="none"
                     android:saveEnabled="false" />
             </com.google.android.material.textfield.TextInputLayout>
+
+            <include
+                android:id="@+id/fuji_film_simulation_row"
+                layout="@layout/row_fuji_adjustment"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp" />
 
             <TextView
                 android:id="@+id/fuji_recipe_status"

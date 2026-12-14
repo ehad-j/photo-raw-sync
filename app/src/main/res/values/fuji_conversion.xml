@@ -12,8 +12,8 @@
     <string name="fuji_save_folder_access_lost">Couldn’t write to the selected phone folder. Check folder access.</string>
     <string name="fuji_save_copy">Save as copy</string>
     <string name="fuji_save_copy_failed">Couldn’t save the JPEG in the selected phone folder.</string>
-    <string name="fuji_camera_recipes">Camera recipes</string>
-    <string name="fuji_builtin_simulations">Built-in Film Simulations</string>
+    <string name="fuji_custom_camera_profile">Custom camera profile</string>
+    <string name="fuji_reset_as_shot">Reset to As Shot</string>
     <string name="fuji_reading_recipes">Reading camera recipes…</string>
     <string name="fuji_recipe_slot">C%1$d</string>
     <string name="fuji_named_recipe">C%1$d · %2$s</string>
@@ -42,7 +42,6 @@
     <string name="fuji_conversion_timeout">The camera didn’t finish developing the photo. Reconnect it before trying again.</string>
     <string name="fuji_conversion_failed">Couldn’t develop the RAF (%1$s).</string>
     <string name="fuji_conversion_access_lost">Couldn’t access the camera or the phone folder. Check USB access and the selected folder.</string>
-    <string name="fuji_recipe">Recipe</string>
     <string name="fuji_as_shot">As Shot</string>
     <string name="fuji_as_shot_recipe">As Shot · %1$s</string>
     <string name="fuji_reading_settings">Reading the RAW’s as-shot settings…</string>

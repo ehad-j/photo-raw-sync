@@ -14,6 +14,7 @@ import androidx.core.view.isVisible
 import androidx.core.view.updateLayoutParams
 import com.google.android.material.sidesheet.SideSheetDialog
 import com.google.android.material.textfield.MaterialAutoCompleteTextView
+import com.google.android.material.textfield.TextInputLayout
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -33,36 +34,29 @@ internal class FujiDevelopmentSheet(
     private val onSave: suspend (File, FujiSavedEdit) -> Unit,
     private val onDismiss: () -> Unit
 ) {
-    private data class Option(
-        val key: String,
-        val label: String,
-        val settings: FujiDevelopmentSettings
-    )
-
-    private data class Row(val text: String, val option: Option? = null) {
-        override fun toString() = text
+    private data class ProfileOption(val recipe: FujiCameraRecipe?, val label: String) {
+        override fun toString() = label
     }
 
     private val exporter = FujiJpegExporter(activity)
     private val dialog = SideSheetDialog(activity)
     private val content = LayoutInflater.from(dialog.context).inflate(R.layout.sheet_fuji_development, null)
-    private val picker = content.findViewById<MaterialAutoCompleteTextView>(R.id.fuji_look)
+    private val profileMenu = content.findViewById<TextInputLayout>(R.id.fuji_custom_profile_row)
+    private val profilePicker = profileMenu.editText as MaterialAutoCompleteTextView
     private val recipeStatus = content.findViewById<TextView>(R.id.fuji_recipe_status)
     private val adjustmentPanel = FujiAdjustmentPanel(
-        content.findViewById<LinearLayout>(R.id.fuji_adjustments), ::changeAdjustment
+        content.findViewById<LinearLayout>(R.id.fuji_adjustments),
+        content.findViewById(R.id.fuji_film_simulation_row),
+        ::changeAdjustment
     )
     private val refreshButton = content.findViewById<View>(R.id.fuji_refresh_recipes)
     private val previewButton = content.findViewById<View>(R.id.fuji_preview)
     private val renderStatus = content.findViewById<TextView>(R.id.fuji_render_status)
     private val renderProgress = content.findViewById<View>(R.id.fuji_render_progress)
-    private val builtIns = FujiFilmSimulation.entries.map {
-        Option(it.name, activity.getString(it.label), it.settings())
-    }
     private var asShot: FujiAsShotProfile? = null
     private var cameraRecipes = emptyList<FujiCameraRecipe>()
     private var overrides = emptyMap<Int, Int>()
-    private var selected: Option? = null
-    private var selectionToRestore: String? = null
+    private var appliedProfileKey: String? = null
     private var restoringEditor = false
     private var cachedJpeg: File? = null
     private var readingRecipes = false
@@ -70,13 +64,15 @@ internal class FujiDevelopmentSheet(
     private var renderJob: Job? = null
     private var previewDialog: FujiFullscreenPreview? = null
 
-    val selectionKey: String? get() = selected?.key ?: selectionToRestore
+    val selectionKey: String? get() = appliedProfileKey
 
-    val savedAdjustments: IntArray get() = overrides.flatMap { (cell, value) -> listOf(cell, value) }.toIntArray()
+    val savedAdjustments: IntArray?
+        get() = if (asShot == null && !restoringEditor) null
+        else overrides.flatMap { (cell, value) -> listOf(cell, value) }.toIntArray()
 
     fun show(restoredSelection: String?, restoredAdjustments: IntArray?) {
         restoringEditor = restoredAdjustments != null
-        selectionToRestore = restoredSelection
+        appliedProfileKey = restoredSelection?.takeIf { it.startsWith(CAMERA_PROFILE_PREFIX) }
         overrides = restoredAdjustments?.toList()?.chunked(2)?.mapNotNull {
             if (it.size == 2) it[0] to it[1] else null
         }?.toMap().orEmpty()
@@ -104,56 +100,32 @@ internal class FujiDevelopmentSheet(
 
     fun dismiss() = dialog.dismiss()
 
-    private fun updateOptions() {
-        val original = asShot ?: return
-        val match = original.matchingRecipe(cameraRecipes)
-        val label = match?.let {
-            activity.getString(R.string.fuji_as_shot_recipe, recipeLabel(it))
-        } ?: activity.getString(R.string.fuji_as_shot)
-        val asShotOption = Option(AS_SHOT_KEY, label, FujiDevelopmentSettings(AS_SHOT_KEY, emptyMap()))
-        val recipes = cameraRecipes.sortedBy { it.name.isBlank() }.map {
-            Option("camera:${it.slot}", recipeLabel(it), it.settings())
+    private fun updateProfileChoices() {
+        val options = buildList {
+            add(ProfileOption(null, activity.getString(R.string.fuji_reset_as_shot)))
+            cameraRecipes.sortedBy { it.slot }.forEach { add(ProfileOption(it, recipeLabel(it))) }
         }
-        val rows = buildList {
-            add(Row(asShotOption.label, asShotOption))
-            if (recipes.isNotEmpty()) {
-                add(Row(activity.getString(R.string.fuji_camera_recipes)))
-                recipes.forEach { add(Row(it.label, it)) }
+        val adapter = ArrayAdapter(dialog.context, android.R.layout.simple_dropdown_item_1line, options)
+        profilePicker.setAdapter(adapter)
+        profilePicker.setOnItemClickListener { _, _, position, _ ->
+            val option = adapter.getItem(position) ?: return@setOnItemClickListener
+            val recipe = option.recipe
+            appliedProfileKey = recipe?.let { "$CAMERA_PROFILE_PREFIX${it.slot}" }
+            overrides = if (recipe == null) {
+                emptyMap()
+            } else {
+                overrides.filterKeys { it in OUTPUT_AND_EXPOSURE_CELLS } + recipe.settings().profileCells
             }
-            add(Row(activity.getString(R.string.fuji_builtin_simulations)))
-            builtIns.forEach { add(Row(it.label, it)) }
+            adjustmentsChanged()
         }
-        val adapter = object : ArrayAdapter<Row>(dialog.context, android.R.layout.simple_dropdown_item_1line, rows) {
-            override fun areAllItemsEnabled() = false
-            override fun isEnabled(position: Int) = getItem(position)?.option != null
-        }
-        picker.setAdapter(adapter)
-        picker.setOnItemClickListener { _, _, position, _ ->
-            val option = adapter.getItem(position)?.option ?: return@setOnItemClickListener
-            selectionToRestore = null
-            val retained = if (option.key == AS_SHOT_KEY) emptyMap() else overrides.filterKeys {
-                it in OUTPUT_AND_EXPOSURE_CELLS
-            }
-            overrides = retained + option.settings.profileCells
-            select(option)
-        }
-        val wanted = selectionKey
-        val option = (listOf(asShotOption) + recipes + builtIns).firstOrNull { it.key == wanted }
-        if (option != null) selectionToRestore = null
-        select(option ?: asShotOption)
     }
+
+    private fun appliedProfile(): FujiCameraRecipe? =
+        cameraRecipes.firstOrNull { "$CAMERA_PROFILE_PREFIX${it.slot}" == appliedProfileKey }
 
     private fun recipeLabel(recipe: FujiCameraRecipe): String =
         if (recipe.name.isBlank()) activity.getString(R.string.fuji_recipe_slot, recipe.slot)
         else activity.getString(R.string.fuji_named_recipe, recipe.slot, recipe.name)
-
-    private fun select(option: Option) {
-        selected = option
-        picker.setText(option.label, false)
-        clearCachedJpeg()
-        renderStatus.isVisible = false
-        setRendering(renderJob?.isActive == true)
-    }
 
     private fun changeAdjustment(field: FujiAdjustment, value: Int) {
         if (readingRecipes || renderJob?.isActive == true) return
@@ -167,6 +139,10 @@ internal class FujiDevelopmentSheet(
                 overrides + mapOf(field.cell to value, temperature to 5500)
             else -> overrides + (field.cell to value)
         }
+        adjustmentsChanged()
+    }
+
+    private fun adjustmentsChanged() {
         clearCachedJpeg()
         renderStatus.isVisible = false
         setRendering(false)
@@ -184,7 +160,7 @@ internal class FujiDevelopmentSheet(
                     val profile = exporter.readAsShot(raf)
                     if (!restoringEditor) {
                         exporter.readSavedEdit(raf)?.let { edit ->
-                            selectionToRestore = edit.selection
+                            appliedProfileKey = edit.selection.takeIf { it.startsWith(CAMERA_PROFILE_PREFIX) }
                             overrides = edit.cells
                         }
                     }
@@ -205,18 +181,34 @@ internal class FujiDevelopmentSheet(
             } finally {
                 readingRecipes = false
             }
-            updateOptions()
+            updateProfileChoices()
             setRendering(renderJob?.isActive == true)
         }
     }
 
     private fun renderPreview() {
-        val option = selected ?: return
         val original = asShot ?: return
         if (readingRecipes || renderJob?.isActive == true) return
         val changes = original.changedCells(overrides)
-        val suffix = if (option.key == AS_SHOT_KEY && changes.isNotEmpty()) "developed" else option.settings.suffix
+        val recipe = appliedProfile()
+        val simulation = FujiFilmSimulation.entries.firstOrNull {
+            it.value == changes[FujiAdjustment.FILM_SIMULATION.cell]
+        }
+        val suffix = when {
+            recipe != null -> recipe.settings().suffix
+            simulation != null -> simulation.suffix
+            changes.isNotEmpty() -> "developed"
+            else -> AS_SHOT_KEY
+        }
+        val label = when {
+            recipe != null -> recipeLabel(recipe)
+            simulation != null -> activity.getString(simulation.label)
+            else -> original.matchingRecipe(cameraRecipes)?.let {
+                activity.getString(R.string.fuji_as_shot_recipe, recipeLabel(it))
+            } ?: activity.getString(R.string.fuji_as_shot)
+        }
         val settings = FujiDevelopmentSettings(suffix, changes)
+        val edit = FujiSavedEdit(appliedProfileKey ?: simulation?.name ?: AS_SHOT_KEY, changes)
         val previous = cachedJpeg
         val file = previous ?: File(activity.cacheDir, "fuji-render-${UUID.randomUUID()}.jpg")
         setRendering(true)
@@ -229,7 +221,7 @@ internal class FujiDevelopmentSheet(
                     }
                     cachedJpeg = file
                 }
-                showPreview(file, option, settings)
+                showPreview(file, label, settings, edit)
                 renderStatus.isVisible = false
             } catch (error: CancellationException) {
                 throw error
@@ -246,7 +238,7 @@ internal class FujiDevelopmentSheet(
         }
     }
 
-    private suspend fun showPreview(file: File, option: Option, settings: FujiDevelopmentSettings) {
+    private suspend fun showPreview(file: File, label: String, settings: FujiDevelopmentSettings, edit: FujiSavedEdit) {
         val viewport = activity.window.decorView
         val maxWidth = viewport.width.coerceIn(1, MAX_PREVIEW_EDGE)
         val maxHeight = viewport.height.coerceIn(1, MAX_PREVIEW_EDGE)
@@ -276,9 +268,9 @@ internal class FujiDevelopmentSheet(
             null
         }
         val preview = FujiFullscreenPreview(
-            activity, bitmap, option.label, loadFullResolution,
+            activity, bitmap, label, loadFullResolution,
             savePair = {
-                onSave(file, FujiSavedEdit(option.key, settings.profileCells))
+                onSave(file, edit)
                 dismiss()
             },
             saveCopy = { exporter.saveCopy(folder, raf, settings, file) }
@@ -294,8 +286,11 @@ internal class FujiDevelopmentSheet(
     }
 
     private fun setRendering(rendering: Boolean) {
-        val ready = !rendering && !readingRecipes && selected != null
-        picker.isEnabled = ready
+        val ready = !rendering && !readingRecipes && asShot != null
+        val recipe = if (appliedProfileKey == null) asShot?.matchingRecipe(cameraRecipes) else appliedProfile()
+        val profileLabel = recipe?.let(::recipeLabel).orEmpty()
+        if (profilePicker.text.toString() != profileLabel) profilePicker.setText(profileLabel, false)
+        profileMenu.isEnabled = ready && (cameraRecipes.isNotEmpty() || overrides.isNotEmpty())
         refreshButton.isEnabled = !rendering && !readingRecipes
         asShot?.let { adjustmentPanel.bind(it.displayedCells + overrides, ready) }
         previewButton.isEnabled = ready
@@ -311,6 +306,7 @@ internal class FujiDevelopmentSheet(
 
     private companion object {
         const val AS_SHOT_KEY = "as-shot"
+        const val CAMERA_PROFILE_PREFIX = "camera:"
         const val MAX_PREVIEW_EDGE = 2560
         val OUTPUT_AND_EXPOSURE_CELLS = setOf(3, 4, 5, 6, 7, 22)
     }
