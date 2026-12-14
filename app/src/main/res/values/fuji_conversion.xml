@@ -5,6 +5,9 @@
     <string name="fuji_close">Close</string>
     <string name="fuji_preview">Preview</string>
     <string name="fuji_save">Save</string>
+    <string name="fuji_save_unavailable_description">Save. Updating the RAW and its paired JPEG is unavailable.</string>
+    <string name="fuji_save_copy">Save as copy</string>
+    <string name="fuji_save_copy_failed">Couldn’t save the JPEG in the selected phone folder.</string>
     <string name="fuji_camera_recipes">Camera recipes</string>
     <string name="fuji_builtin_simulations">Built-in Film Simulations</string>
     <string name="fuji_reading_recipes">Reading camera recipes…</string>

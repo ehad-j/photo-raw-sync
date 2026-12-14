@@ -1,19 +1,17 @@
 package com.eddboy.photorawsync
 
-import android.app.Dialog
+import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.net.Uri
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ArrayAdapter
-import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.isVisible
 import androidx.core.view.updateLayoutParams
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.sidesheet.SideSheetDialog
 import com.google.android.material.textfield.MaterialAutoCompleteTextView
 import kotlinx.coroutines.CancellationException
@@ -54,7 +52,6 @@ internal class FujiDevelopmentSheet(
     )
     private val refreshButton = content.findViewById<View>(R.id.fuji_refresh_recipes)
     private val previewButton = content.findViewById<View>(R.id.fuji_preview)
-    private val saveButton = content.findViewById<View>(R.id.fuji_save)
     private val renderStatus = content.findViewById<TextView>(R.id.fuji_render_status)
     private val renderProgress = content.findViewById<View>(R.id.fuji_render_progress)
     private val builtIns = FujiFilmSimulation.entries.map {
@@ -69,7 +66,7 @@ internal class FujiDevelopmentSheet(
     private var readingRecipes = false
     private var recipeJob: Job? = null
     private var renderJob: Job? = null
-    private var previewDialog: Dialog? = null
+    private var previewDialog: FujiFullscreenPreview? = null
 
     val selectionKey: String? get() = selected?.key ?: selectionToRestore
 
@@ -91,8 +88,7 @@ internal class FujiDevelopmentSheet(
         }
         content.findViewById<View>(R.id.fuji_close_editor).setOnClickListener { dismiss() }
         refreshButton.setOnClickListener { loadSettings() }
-        previewButton.setOnClickListener { render(save = false) }
-        saveButton.setOnClickListener { render(save = true) }
+        previewButton.setOnClickListener { renderPreview() }
         setRendering(false)
         dialog.show()
         // Keep a strip of the photo visible on the cover display and cap the width on the inner display.
@@ -205,7 +201,7 @@ internal class FujiDevelopmentSheet(
         }
     }
 
-    private fun render(save: Boolean) {
+    private fun renderPreview() {
         val option = selected ?: return
         val original = asShot ?: return
         if (readingRecipes || renderJob?.isActive == true) return
@@ -224,14 +220,8 @@ internal class FujiDevelopmentSheet(
                     }
                     cachedJpeg = file
                 }
-                if (save) {
-                    showProgress(R.string.fuji_saving)
-                    val name = exporter.save(folder, raf, settings, file)
-                    renderStatus.text = activity.getString(R.string.fuji_saved, name)
-                } else {
-                    showPreview(file, option.label)
-                    renderStatus.isVisible = false
-                }
+                showPreview(file, option.label, settings)
+                renderStatus.isVisible = false
             } catch (error: CancellationException) {
                 throw error
             } catch (error: FujiExportException) {
@@ -247,32 +237,41 @@ internal class FujiDevelopmentSheet(
         }
     }
 
-    private suspend fun showPreview(file: File, label: String) {
-        val bitmap = withContext(Dispatchers.IO) {
+    private suspend fun showPreview(file: File, label: String, settings: FujiDevelopmentSettings) {
+        val viewport = activity.window.decorView
+        val maxWidth = viewport.width.coerceIn(1, MAX_PREVIEW_EDGE)
+        val maxHeight = viewport.height.coerceIn(1, MAX_PREVIEW_EDGE)
+        val (bitmap, sampled) = withContext(Dispatchers.IO) {
             try {
-                ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, info, _ ->
+                var downsampled = false
+                val fitted = ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, info, _ ->
                     val width = info.size.width
                     val height = info.size.height
-                    val scale = (1400f / maxOf(width, height)).coerceAtMost(1f)
-                    decoder.setTargetSize((width * scale).roundToInt(), (height * scale).roundToInt())
+                    val scale = minOf(1f, maxWidth.toFloat() / width, maxHeight.toFloat() / height)
+                    if (scale < 1f) {
+                        downsampled = true
+                        decoder.setTargetSize(
+                            (width * scale).roundToInt().coerceAtLeast(1),
+                            (height * scale).roundToInt().coerceAtLeast(1)
+                        )
+                    }
                 }
+                fitted to downsampled
             } catch (error: IOException) {
                 throw FujiExportException(R.string.fuji_preview_unavailable, error)
             }
         }
-        val image = ImageView(dialog.context).apply {
-            adjustViewBounds = true
-            maxHeight = dp((activity.resources.configuration.screenHeightDp * 0.65f).roundToInt())
-            scaleType = ImageView.ScaleType.FIT_CENTER
-            contentDescription = label
-            setImageBitmap(bitmap)
+        val loadFullResolution: (suspend () -> Bitmap?)? = if (sampled) {
+            { GalleryImages(activity.applicationContext).fullResolution(file) }
+        } else {
+            null
         }
-        previewDialog = MaterialAlertDialogBuilder(activity)
-            .setTitle(label)
-            .setView(image)
-            .setPositiveButton(R.string.fuji_close, null)
-            .setOnDismissListener { previewDialog = null }
-            .show()
+        val preview = FujiFullscreenPreview(activity, bitmap, label, loadFullResolution) {
+            exporter.saveCopy(folder, raf, settings, file)
+        }
+        preview.setOnDismissListener { previewDialog = null }
+        previewDialog = preview
+        preview.show()
     }
 
     private fun showProgress(message: Int) {
@@ -286,7 +285,6 @@ internal class FujiDevelopmentSheet(
         refreshButton.isEnabled = !rendering && !readingRecipes
         asShot?.let { adjustmentPanel.bind(it.displayedCells + overrides, ready) }
         previewButton.isEnabled = ready
-        saveButton.isEnabled = ready
         renderProgress.isVisible = rendering
     }
 
@@ -299,6 +297,7 @@ internal class FujiDevelopmentSheet(
 
     private companion object {
         const val AS_SHOT_KEY = "as-shot"
+        const val MAX_PREVIEW_EDGE = 2560
         val OUTPUT_AND_EXPOSURE_CELLS = setOf(3, 4, 5, 6, 7, 22)
     }
 }

@@ -14,6 +14,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.io.IOException
 import kotlin.math.roundToInt
 
@@ -64,15 +65,23 @@ internal class GalleryImages(private val context: Context) {
         previewSlot.withPermit { decode(photo, PREVIEW_EDGE) }
     }
 
-    suspend fun fullResolution(photo: MediaDocument): Bitmap? = withContext(Dispatchers.IO) {
+    suspend fun fullResolution(photo: MediaDocument): Bitmap? = decodeFullResolution {
+        val embedded = if (photo.name.endsWith(".raf", ignoreCase = true)) {
+            decodeRafPreview(photo.uri, edge = null)
+        } else {
+            null
+        }
+        embedded ?: decodeImage(photo.uri, edge = null)
+    }
+
+    suspend fun fullResolution(jpeg: File): Bitmap? = decodeFullResolution {
+        previewOrNull { decodeImage(ImageDecoder.createSource(jpeg), edge = null) }
+    }
+
+    private suspend fun decodeFullResolution(decode: () -> Bitmap?): Bitmap? = withContext(Dispatchers.IO) {
         previewSlot.withPermit {
             try {
-                val embedded = if (photo.name.endsWith(".raf", ignoreCase = true)) {
-                    decodeRafPreview(photo.uri, edge = null)
-                } else {
-                    null
-                }
-                embedded ?: decodeImage(photo.uri, edge = null)
+                decode()
             } catch (_: OutOfMemoryError) {
                 null
             }

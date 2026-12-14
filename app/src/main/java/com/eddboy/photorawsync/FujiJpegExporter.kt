@@ -18,7 +18,6 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.RandomAccessFile
-import java.util.Locale
 import java.util.UUID
 
 internal class FujiJpegExporter(context: Context) {
@@ -91,9 +90,9 @@ internal class FujiJpegExporter(context: Context) {
         }
     }
 
-    suspend fun save(folder: Uri, raf: MediaDocument, settings: FujiDevelopmentSettings, jpeg: File): String =
+    suspend fun saveCopy(folder: Uri, raf: MediaDocument, settings: FujiDevelopmentSettings, jpeg: File): String =
         withContext(Dispatchers.IO) {
-            destinationOperations.withLock { publish(folder, raf, settings.suffix, jpeg) }
+            destinationOperations.withLock { publishCopy(folder, raf, settings.suffix, jpeg) }
         }
 
     private suspend fun <T> withRaf(raf: MediaDocument, useRaf: suspend (InputStream, Int) -> T): T {
@@ -138,7 +137,7 @@ internal class FujiJpegExporter(context: Context) {
         }
     }
 
-    private suspend fun publish(folder: Uri, raf: MediaDocument, suffix: String, jpeg: File): String {
+    private suspend fun publishCopy(folder: Uri, raf: MediaDocument, suffix: String, jpeg: File): String {
         val rootId = DocumentsContract.getTreeDocumentId(folder)
         val roots = documents.children(folder, rootId)
         val parentId = if (raf.inRejectedFolder) {
@@ -149,10 +148,9 @@ internal class FujiJpegExporter(context: Context) {
         }
         val siblings = if (parentId == rootId) roots else documents.children(folder, parentId)
         val source = siblings.firstOrNull { it.uri == raf.uri } ?: throw FujiExportException(R.string.fuji_raf_open_failed)
-        val name = availableDocumentName(
-            "${source.name.substringBeforeLast('.')}-$suffix.jpg",
-            siblings.mapTo(mutableSetOf()) { it.name.lowercase(Locale.ROOT) }
-        )
+        // Rejected can show files from the archive as well as the destination root.
+        val galleryFiles = if (parentId == rootId) siblings else siblings + roots
+        val name = availableStandaloneJpegName("${source.name.substringBeforeLast('.')}-$suffix.jpg", galleryFiles)
         val parent = DocumentsContract.buildDocumentUriUsingTree(folder, parentId)
         val stage = DocumentsContract.createDocument(
             resolver, parent, "image/jpeg", "$IMPORT_STAGING_PREFIX${UUID.randomUUID()}.part"

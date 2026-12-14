@@ -242,6 +242,37 @@ class MediaImporterTest {
     }
 
     @Test
+    fun developedJpegCopiesStayStandaloneAndPreserveBothFilesInTheOriginalPair() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val phone = files.newFolder("phone")
+        val sourceRaw = phone.resolve("DSCF0001.RAF").apply { writeText("original raw") }
+        val pairedJpeg = phone.resolve("DSCF0001.JPG").apply { writeText("original jpeg") }
+        val unrelatedRaw = phone.resolve("dscf0001-classic-chrome.DNG").apply { writeText("other raw") }
+        val render = files.newFile("render.jpg").apply { writeText("developed jpeg") }
+        registerTestDocuments(context)
+        val destination = DocumentsContract.buildTreeDocumentUri(AUTHORITY, "phone")
+        val images = GalleryImages(context)
+        val raw = requireNotNull(images.list(destination).single { it.primary.name == pairedJpeg.name }.rawAlternative)
+        val settings = FujiFilmSimulation.CLASSIC_CHROME.settings()
+        val exporter = FujiJpegExporter(context)
+
+        val first = exporter.saveCopy(destination, raw, settings, render)
+        val second = exporter.saveCopy(destination, raw, settings, render)
+
+        assertEquals("DSCF0001-classic-chrome (2).jpg", first)
+        assertEquals("DSCF0001-classic-chrome (3).jpg", second)
+        assertEquals("original raw", sourceRaw.readText())
+        assertEquals("original jpeg", pairedJpeg.readText())
+        assertEquals("other raw", unrelatedRaw.readText())
+        assertEquals(render.readText(), phone.resolve(first).readText())
+        assertEquals(render.readText(), phone.resolve(second).readText())
+        val gallery = images.list(destination)
+        assertEquals(sourceRaw.name, gallery.single { it.primary.name == pairedJpeg.name }.rawAlternative?.name)
+        assertEquals(setOf(unrelatedRaw.name, first, second), gallery.filter { it.rawAlternative == null }
+            .map { it.primary.name }.toSet())
+    }
+
+    @Test
     fun migratingHistoryPreservesCompletedImportsDuringRestoreAttempts() {
         val context = RuntimeEnvironment.getApplication()
         context.openOrCreateDatabase("import_history.db", Context.MODE_PRIVATE, null).use { db ->

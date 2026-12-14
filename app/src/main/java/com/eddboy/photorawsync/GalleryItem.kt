@@ -26,8 +26,19 @@ internal data class GalleryItem(
     fun contains(uri: Uri): Boolean = primary.uri == uri || rawAlternative?.uri == uri
 }
 
+private val MediaDocument.galleryStem get() = name.substringBeforeLast('.').lowercase(Locale.ROOT)
+
+internal fun availableStandaloneJpegName(name: String, documents: Collection<MediaDocument>): String {
+    val reserved = buildSet {
+        documents.forEach { add(it.name.lowercase(Locale.ROOT)) }
+        // A JPEG copy with an existing RAW stem could become that RAW's paired JPEG.
+        documents.filter { it.isRaw && it.isGalleryMedia() }.forEach { add("${it.galleryStem}.jpg") }
+    }
+    return availableDocumentName(name, reserved)
+}
+
 internal fun groupGalleryItems(documents: List<MediaDocument>): List<GalleryItem> =
-    documents.groupBy { it.name.substringBeforeLast('.').lowercase(Locale.ROOT) }
+    documents.groupBy { it.galleryStem }
         .values
         .flatMap { files ->
             // Pair only when there is exactly one JPEG and one RAW with this name.
