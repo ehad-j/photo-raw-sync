@@ -30,7 +30,6 @@ import androidx.recyclerview.widget.RecyclerView
 import androidx.viewpager2.widget.ViewPager2
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.button.MaterialButtonToggleGroup
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -44,7 +43,6 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.io.IOException
 
 class ImageViewerActivity : AppCompatActivity() {
@@ -61,6 +59,7 @@ class ImageViewerActivity : AppCompatActivity() {
     private var ratingStars = emptyList<ImageButton>()
     private var rejectionNotice: Snackbar? = null
     private var infoSheet: MediaInfoSheet? = null
+    private var developmentSheet: FujiDevelopmentSheet? = null
     private var controlsVisible = true
     private var preferRaw = false
     private var pageChanges: ViewPager2.OnPageChangeCallback? = null
@@ -190,6 +189,11 @@ class ImageViewerActivity : AppCompatActivity() {
                 }
             }.also(pager::registerOnPageChangeCallback)
             if (savedInstanceState?.getBoolean(INFO_OPEN) == true) currentVersion?.let(::showMediaInfo)
+            if (savedInstanceState?.getBoolean(FUJI_EDITOR_OPEN) == true) {
+                currentRaf()?.let { raf ->
+                    openDevelopmentSheet(folder, raf, savedInstanceState.getString(FUJI_EDITOR_SELECTION))
+                }
+            }
             launch {
                 ratings.changes.collectLatest {
                     val ratedItems = try {
@@ -210,6 +214,7 @@ class ImageViewerActivity : AppCompatActivity() {
         if (currentVersion?.uri != version.uri) {
             viewerMenu.close()
             infoSheet?.dismiss()
+            developmentSheet?.dismiss()
         }
         val isVideo = item.primary.isVideo
         if (isVideo != (currentItem?.primary?.isVideo == true)) {
@@ -410,58 +415,27 @@ class ImageViewerActivity : AppCompatActivity() {
         val info = ViewerMenuView.Option(R.string.viewer_view_info, R.drawable.ic_view_info) {
             showMediaInfo(media)
         }
-        val raf = currentItem?.files?.firstOrNull { !it.isVideo && it.name.endsWith(".raf", ignoreCase = true) }
+        val raf = currentRaf()
         val options = buildList {
             add(rating)
             add(info)
             if (raf != null) add(ViewerMenuView.Option(R.string.fuji_develop, R.drawable.ic_brand) {
-                chooseFilmSimulation(folder, raf)
+                openDevelopmentSheet(folder, raf)
             })
             addAll(handoffs)
         }
         viewerMenu.open(options)
     }
 
-    private fun chooseFilmSimulation(folder: Uri, raf: MediaDocument) {
-        val simulations = FujiFilmSimulation.entries
-        MaterialAlertDialogBuilder(this)
-            .setTitle(R.string.fuji_choose_simulation)
-            .setItems(simulations.map { getText(it.label) }.toTypedArray()) { _, position ->
-                developRaw(folder, raf, simulations[position])
-            }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
+    private fun currentRaf() = currentItem?.files?.firstOrNull {
+        !it.isVideo && it.name.endsWith(".raf", ignoreCase = true)
     }
 
-    private fun developRaw(folder: Uri, raf: MediaDocument, simulation: FujiFilmSimulation) {
-        val progress = MaterialAlertDialogBuilder(this)
-            .setTitle(simulation.label)
-            .setMessage(R.string.fuji_connecting)
-            .setNegativeButton(android.R.string.cancel) { dialog, _ -> dialog.cancel() }
-            .create()
-        progress.setCanceledOnTouchOutside(false)
-        val task = scope.launch(start = CoroutineStart.LAZY) {
-            val message = try {
-                val name = FujiJpegExporter(applicationContext).export(folder, raf, simulation) { status ->
-                    withContext(Dispatchers.Main.immediate) { progress.setMessage(getText(status)) }
-                }
-                getString(R.string.fuji_saved, name)
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: FujiExportException) {
-                getString(error.messageResource)
-            } catch (_: SecurityException) {
-                getString(R.string.fuji_conversion_access_lost)
-            } catch (error: IOException) {
-                getString(R.string.fuji_conversion_failed, error.message.orEmpty())
-            } finally {
-                progress.dismiss()
-            }
-            Snackbar.make(pager, message, Snackbar.LENGTH_LONG).show()
-        }
-        progress.setOnCancelListener { task.cancel() }
-        progress.show()
-        task.start()
+    private fun openDevelopmentSheet(folder: Uri, raf: MediaDocument, selection: String? = null) {
+        if (developmentSheet != null) return
+        val sheet = FujiDevelopmentSheet(this, scope, folder, raf) { developmentSheet = null }
+        developmentSheet = sheet
+        sheet.show(selection)
     }
 
     private fun showMediaInfo(media: MediaDocument) {
@@ -534,6 +508,8 @@ class ImageViewerActivity : AppCompatActivity() {
         outState.putBoolean(PREFER_RAW, preferRaw)
         outState.putBoolean(RATING_EDITOR_OPEN, ratingEditorOpen)
         outState.putBoolean(INFO_OPEN, infoSheet?.isShowing == true)
+        outState.putBoolean(FUJI_EDITOR_OPEN, developmentSheet != null)
+        outState.putString(FUJI_EDITOR_SELECTION, developmentSheet?.selectionKey)
         outState.putBoolean(HIGH_QUALITY, highQualityPosition != RecyclerView.NO_POSITION)
         (pager.adapter as? ViewerAdapter)?.currentVideoState()?.let { video ->
             outState.putLong(VIDEO_POSITION, video.positionMs)
@@ -543,6 +519,7 @@ class ImageViewerActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         infoSheet?.dismiss()
+        developmentSheet?.dismiss()
         pageChanges?.let(pager::unregisterOnPageChangeCallback)
         pager.adapter = null
         rejectionNotice?.dismiss()
@@ -557,6 +534,8 @@ class ImageViewerActivity : AppCompatActivity() {
         private const val REJECTED_ONLY = "rejected_only"
         private const val RATING_EDITOR_OPEN = "rating_editor_open"
         private const val INFO_OPEN = "media_info_open"
+        private const val FUJI_EDITOR_OPEN = "fuji_editor_open"
+        private const val FUJI_EDITOR_SELECTION = "fuji_editor_selection"
         private const val CURRENT_MEDIA = "current_photo"
         private const val CURRENT_POSITION = "current_position"
         private const val CONTROLS_VISIBLE = "controls_visible"

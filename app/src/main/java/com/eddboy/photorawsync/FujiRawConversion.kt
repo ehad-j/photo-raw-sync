@@ -11,8 +11,12 @@ import java.nio.ByteOrder
 
 internal enum class FujiFilmSimulation(@get:StringRes val label: Int, val suffix: String, val value: Int) {
     CLASSIC_CHROME(R.string.fuji_classic_chrome, "classic-chrome", 0x0b),
-    ACROS(R.string.fuji_acros, "acros", 0x0c)
+    ACROS(R.string.fuji_acros, "acros", 0x0c);
+
+    fun settings() = FujiDevelopmentSettings(suffix, mapOf(FILM_SIMULATION_CELL to value))
 }
+
+internal data class FujiDevelopmentSettings(val suffix: String, val profileCells: Map<Int, Int>)
 
 internal class FujiExportException(@get:StringRes val messageResource: Int, cause: Throwable? = null) : IOException(cause)
 
@@ -44,14 +48,14 @@ internal class FujiRawConversion(private val ptp: FujiPtp) {
         if (source.read() != -1) throw IOException("The RAF changed during the USB transfer")
     }
 
-    suspend fun develop(simulation: FujiFilmSimulation): FujiRenderedJpeg {
+    suspend fun develop(settings: FujiDevelopmentSettings): FujiRenderedJpeg {
         val profile = try {
             property(CONVERSION_PROFILE)
         } catch (error: PtpResponseException) {
             if (error.code != 0x2002) throw error
             throw FujiExportException(R.string.fuji_raf_refused, error)
         }
-        val edited = editFujiConversionProfile(profile, simulation)
+        val edited = editFujiConversionProfile(profile, settings)
         try {
             setProperty(CONVERSION_PROFILE, edited)
         } catch (error: PtpResponseException) {
@@ -63,9 +67,12 @@ internal class FujiRawConversion(private val ptp: FujiPtp) {
             setProperty(CONVERSION_PROFILE, hostProfile.array())
         }
         val applied = property(CONVERSION_PROFILE).littleEndian()
-        if (applied.capacity() < FILM_SIMULATION_OFFSET + Int.SIZE_BYTES ||
-            applied.getInt(FILM_SIMULATION_OFFSET) != simulation.value ||
-            applied.getInt(FILE_TYPE_OFFSET) != JPEG_FILE_TYPE
+        if (applied.capacity() < FILE_TYPE_OFFSET + Int.SIZE_BYTES ||
+            applied.getInt(FILE_TYPE_OFFSET) != JPEG_FILE_TYPE ||
+            settings.profileCells.any { (cell, expected) ->
+                val offset = profileOffset(cell)
+                offset + Int.SIZE_BYTES > applied.capacity() || applied.getInt(offset) != expected
+            }
         ) {
             throw FujiExportException(R.string.fuji_profile_refused)
         }
@@ -148,10 +155,10 @@ internal data class FujiRenderedJpeg(val handle: Int, val size: Int)
 // Conversion profile layout: https://github.com/zgrimz/fujifilm-ptp-reference/blob/main/docs/06-conversion-profile.md
 private const val PROFILE_TABLE_OFFSET = 0x1fd
 private const val FILE_TYPE_OFFSET = PROFILE_TABLE_OFFSET + 2 * Int.SIZE_BYTES
-private const val FILM_SIMULATION_OFFSET = PROFILE_TABLE_OFFSET + 8 * Int.SIZE_BYTES
+private const val FILM_SIMULATION_CELL = 8
 private const val JPEG_FILE_TYPE = 7
 
-internal fun editFujiConversionProfile(profile: ByteArray, simulation: FujiFilmSimulation): ByteArray {
+internal fun editFujiConversionProfile(profile: ByteArray, settings: FujiDevelopmentSettings): ByteArray {
     val cells = (profile.size - PROFILE_TABLE_OFFSET) / Int.SIZE_BYTES
     if (profile.size !in 601..629 || (profile.size - PROFILE_TABLE_OFFSET) % Int.SIZE_BYTES != 0) {
         throw FujiExportException(R.string.fuji_profile_unsupported)
@@ -162,8 +169,13 @@ internal fun editFujiConversionProfile(profile: ByteArray, simulation: FujiFilmS
         throw FujiExportException(R.string.fuji_profile_unsupported)
     }
     edited.putInt(FILE_TYPE_OFFSET, JPEG_FILE_TYPE)
-    edited.putInt(FILM_SIMULATION_OFFSET, simulation.value)
+    for ((cell, value) in settings.profileCells) {
+        if (cell !in 6 until cells) throw FujiExportException(R.string.fuji_profile_unsupported)
+        edited.putInt(profileOffset(cell), value)
+    }
     return edited.array()
 }
 
-private fun ByteArray.littleEndian(): ByteBuffer = ByteBuffer.wrap(this).order(ByteOrder.LITTLE_ENDIAN)
+private fun profileOffset(cell: Int) = PROFILE_TABLE_OFFSET + cell * Int.SIZE_BYTES
+
+internal fun ByteArray.littleEndian(): ByteBuffer = ByteBuffer.wrap(this).order(ByteOrder.LITTLE_ENDIAN)

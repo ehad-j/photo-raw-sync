@@ -15,7 +15,7 @@ class FujiRawConversionTest {
     @Test
     fun streamsTheRafAndDownloadsOnlyTheNewCameraJpeg() = runBlocking {
         val profile = cameraProfile()
-        val edited = editFujiConversionProfile(profile, FujiFilmSimulation.ACROS)
+        val edited = editFujiConversionProfile(profile, FujiFilmSimulation.ACROS.settings())
         val raf = ByteArray(16 * 1024 + 500) { (it % 251).toByte() }
         val jpeg = byteArrayOf(0xff.toByte(), 0xd8.toByte(), 0xff.toByte(), 0xd9.toByte())
         val transport = FakeUsb(
@@ -38,7 +38,7 @@ class FujiRawConversionTest {
         ptp.openSession()
         conversion.verifyMode()
         conversion.upload(ByteArrayInputStream(raf), raf.size)
-        val result = conversion.develop(FujiFilmSimulation.ACROS)
+        val result = conversion.develop(FujiFilmSimulation.ACROS.settings())
         val downloaded = ByteArrayOutputStream()
         conversion.download(result, downloaded)
         conversion.removeRenderedJpeg(result)
@@ -67,10 +67,81 @@ class FujiRawConversionTest {
         expectedBuffer.putInt(517, 7)
         expectedBuffer.putInt(541, 11)
 
-        assertArrayEquals(expected, editFujiConversionProfile(original, FujiFilmSimulation.CLASSIC_CHROME))
+        assertArrayEquals(expected, editFujiConversionProfile(original, FujiFilmSimulation.CLASSIC_CHROME.settings()))
         assertArrayEquals(cameraProfile(), original)
         assertThrows(FujiExportException::class.java) {
-            editFujiConversionProfile(original.copyOf(540), FujiFilmSimulation.ACROS)
+            editFujiConversionProfile(original.copyOf(540), FujiFilmSimulation.ACROS.settings())
+        }
+    }
+
+    @Test
+    fun recipeSettingsUseSignedToneValuesAndChooseRecipeWhiteBalance() {
+        val fields = mapOf(
+            FujiRecipeField.WHITE_BALANCE to 0x8007,
+            FujiRecipeField.FILM_SIMULATION to 12,
+            FujiRecipeField.COLOR_TEMPERATURE to 5600,
+            FujiRecipeField.WB_SHIFT_RED to -3,
+            FujiRecipeField.HIGHLIGHT_TONE to -15,
+            FujiRecipeField.MONO_MAGENTA_GREEN to 40
+        )
+        val edited = editFujiConversionProfile(cameraProfile(), FujiCameraRecipe(3, "Recipe", fields).settings())
+        val profile = edited.littleEndian()
+        fun cell(index: Int) = profile.getInt(0x1fd + index * Int.SIZE_BYTES)
+
+        assertEquals(12, cell(8))
+        assertEquals(2, cell(11))
+        assertEquals(5600, cell(15))
+        assertEquals(-3, cell(13))
+        assertEquals(-15, cell(16))
+        assertEquals(40, cell(26))
+    }
+
+    @Test
+    fun readingCameraRecipesWritesOnlyTheTemporarySelectorAndRestoresIt() = runBlocking {
+        val selector = 0xd18c
+        val startingSlot = byteArrayOf(4, 0)
+        var transaction = 1
+        val replies = mutableListOf(response(0))
+        fun replyRead(value: ByteArray) {
+            replies += data(transaction, 0x1015, value)
+            replies += response(transaction++)
+        }
+
+        replyRead(startingSlot)
+        for (slot in 1..7) {
+            replies += response(transaction++)
+            replyRead(byteArrayOf(slot.toByte(), 0))
+            replyRead(byteArrayOf(3) + "C$slot\u0000".toByteArray(Charsets.UTF_16LE))
+            FujiRecipeField.entries.forEach { replyRead(byteArrayOf(1, 0)) }
+        }
+        replies += response(transaction++)
+        replyRead(startingSlot)
+        replies += response(transaction)
+
+        val transport = FakeUsb(*replies.toTypedArray())
+        val ptp = FujiPtp(transport) {}
+        ptp.openSession()
+        val recipes = FujiCameraRecipes(ptp).read()
+        ptp.closeSession()
+
+        assertEquals((1..7).map { "C$it" }, recipes.map { it.name })
+        val setPackets = transport.writes.map { it.littleEndian() }.filter { packet ->
+            packet.capacity() >= 12 && packet.getShort(6).toInt() == 0x1016
+        }
+        val setCommands = setPackets.filter { it.getShort(4).toInt() == 1 }
+        assertEquals(List(8) { selector }, setCommands.map { it.getInt(12) })
+        val setData = setPackets.filter { it.getShort(4).toInt() == 2 }
+        assertEquals((1..7).toList() + 4, setData.map { it.getShort(12).toInt() })
+    }
+
+    @Test
+    fun readsPtpRecipeNames() {
+        val name = "Été"
+        val ptpName = byteArrayOf(4) + "${name}\u0000".toByteArray(Charsets.UTF_16LE)
+        assertEquals(name, ptpName.toFujiRecipeName())
+        assertEquals("", byteArrayOf(0).toFujiRecipeName())
+        assertThrows(FujiExportException::class.java) {
+            byteArrayOf(2, 65, 0).toFujiRecipeName()
         }
     }
 

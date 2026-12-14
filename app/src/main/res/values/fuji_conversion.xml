@@ -1,7 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="fuji_develop">Develop RAW with camera</string>
-    <string name="fuji_choose_simulation">Choose film simulation</string>
+    <string name="fuji_film_simulation">Film Simulation</string>
+    <string name="fuji_close">Close</string>
+    <string name="fuji_preview">Preview</string>
+    <string name="fuji_save">Save</string>
+    <string name="fuji_camera_recipes">Camera recipes</string>
+    <string name="fuji_builtin_simulations">Built-in Film Simulations</string>
+    <string name="fuji_refresh_recipes">Refresh camera recipes</string>
+    <string name="fuji_reading_recipes">Reading camera recipes…</string>
+    <string name="fuji_recipe_slot">C%1$d</string>
+    <string name="fuji_named_recipe">C%1$d · %2$s</string>
+    <string name="fuji_recipe_read_failed">Couldn’t read camera recipes (%1$s).</string>
+    <string name="fuji_recipe_values_unavailable">The camera returned an unreadable recipe.</string>
+    <string name="fuji_recipe_adjustments">Uses recipe color and tone settings. Dynamic range and exposure come from the RAW.</string>
+    <string name="fuji_preview_unavailable">Couldn’t display the camera preview.</string>
     <string name="fuji_classic_chrome">Classic Chrome</string>
     <string name="fuji_acros">ACROS</string>
     <string name="fuji_connecting">Connecting to the X-T30 II…</string>
