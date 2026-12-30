@@ -304,6 +304,9 @@ class ImageViewerActivity : AppCompatActivity() {
             }
         } ?: return
         viewerMenu.close()
+        if (target != GalleryFolder.ACTIVE && currentItem?.primary?.uri == item.primary.uri) {
+            advancePastFiledItems()
+        }
         showRatingControls()
 
         scope.launch {
@@ -319,10 +322,11 @@ class ImageViewerActivity : AppCompatActivity() {
                 }
                 cullingNotice?.dismiss()
                 if (target != GalleryFolder.ACTIVE) {
-                    if (wasCurrent) advancePastFiledItems()
                     val label = if (target == GalleryFolder.SELECTED) R.string.cull_selected
                         else R.string.cull_marked_rejected
-                    cullingNotice = Snackbar.make(pager, label, Snackbar.LENGTH_LONG)
+                    val message = if (wasCurrent) getString(label)
+                        else getString(R.string.cull_item_message, getString(label), updated.primary.name)
+                    cullingNotice = Snackbar.make(pager, message, Snackbar.LENGTH_LONG)
                         .setAction(R.string.cull_undo) { changeCullingFolder(folder, ratings, updated, GalleryFolder.ACTIVE) }
                         .apply {
                             val editor = findViewById<View>(R.id.viewer_rating_editor)
@@ -337,7 +341,8 @@ class ImageViewerActivity : AppCompatActivity() {
                 val moveError = e as? GalleryMoveException
                 val failure = moveError?.explanation
                     ?: if (target == GalleryFolder.ACTIVE) R.string.cull_restore_failed else R.string.cull_move_failed
-                Toast.makeText(this@ImageViewerActivity, failure, Toast.LENGTH_LONG).show()
+                val message = getString(R.string.cull_item_message, getString(failure), item.primary.name)
+                Toast.makeText(this@ImageViewerActivity, message, Toast.LENGTH_LONG).show()
                 if (moveError?.needsReload == true) finish()
             } finally {
                 showRatingControls()
@@ -347,8 +352,10 @@ class ImageViewerActivity : AppCompatActivity() {
 
     private fun advancePastFiledItems() {
         val items = viewerSession.items.orEmpty()
-        val next = (pager.currentItem + 1 until items.size)
-            .firstOrNull { cullingState(items[it]).folder == GalleryFolder.ACTIVE }
+        val next = (pager.currentItem + 1 until items.size).firstOrNull { position ->
+            val item = items[position]
+            cullingState(item).folder == GalleryFolder.ACTIVE && viewerSession.movingTo(item) == null
+        }
         if (next != null) pager.setCurrentItem(next, false)
     }
 
@@ -643,7 +650,8 @@ internal class ViewerSession : ViewModel() {
         val uri = item.primary.uri
         val index = pages.indexOfFirst { it.primary.uri == uri }
         if (index < 0 || uri in changes) return null
-        val change = scope.async(start = CoroutineStart.LAZY) {
+        val changeScope = if (target == null) scope else cullingScope
+        val change = changeScope.async(start = CoroutineStart.LAZY) {
             try {
                 update().also { pages[index] = it }
             } finally {
@@ -669,5 +677,10 @@ internal class ViewerSession : ViewModel() {
                 currentCoroutineContext().ensureActive()
             }
         }
+    }
+
+    private companion object {
+        // A move accepted in the viewer still needs to finish if the user goes back to Gallery.
+        val cullingScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     }
 }

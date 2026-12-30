@@ -21,6 +21,7 @@
     <string name="cull_reject">Reject</string>
     <string name="cull_restore">Restore</string>
     <string name="cull_undo">Undo</string>
+    <string name="cull_item_message">%1$s (%2$s)</string>
     <string name="cull_marked_rejected">Rejected</string>
     <string name="cull_rejecting">Rejecting…</string>
     <string name="cull_restoring">Restoring…</string>

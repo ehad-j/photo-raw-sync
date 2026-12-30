@@ -826,6 +826,38 @@ class MediaImporterTest {
     }
 
     @Test
+    fun cullingReusesImportFingerprintsAndRechecksChangedFiles() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val card = files.newFolder("cull-cache-card")
+        val phone = files.newFolder("cull-cache-phone")
+        card.resolve("photo.jpg").writeText("jpeg bytes")
+        card.resolve("photo.raf").writeText("raw bytes")
+        val phoneReads = mutableListOf<String>()
+        registerTestDocuments(context, onRead = { if (it.startsWith("${phone.name}/")) phoneReads.add(it) })
+        val source = DocumentsContract.buildTreeDocumentUri(AUTHORITY, card.name)
+        val destination = DocumentsContract.buildTreeDocumentUri(AUTHORITY, phone.name)
+        assertEquals(2, MediaImporter(context).sync(source, destination) {}.copied)
+
+        val images = GalleryImages(context)
+        val ratings = GalleryRatings(context)
+        val moves = GalleryMoves(context, ratings)
+        phoneReads.clear()
+        val selected = moves.moveTo(destination, images.list(destination).single(), GalleryFolder.SELECTED)
+        assertEquals(2, ratings.knownFingerprints(destination, selected.files).size)
+        moves.moveTo(destination, selected, GalleryFolder.ACTIVE)
+        assertTrue(phoneReads.isEmpty())
+
+        val raw = phone.resolve("photo.raf")
+        val modified = raw.lastModified()
+        raw.writeText("new bytes")
+        assertTrue(raw.setLastModified(modified + 10_000))
+        val rejected = moves.moveTo(destination, images.list(destination).single(), GalleryFolder.REJECTED)
+        assertTrue(rejected.filedIn(GalleryFolder.REJECTED))
+        assertEquals(listOf("${phone.name}/photo.raf"), phoneReads)
+        assertEquals("new bytes", phone.resolve("_rejected/photo.raf").readText())
+    }
+
+    @Test
     fun interruptedSelectionKeepsThePairTogetherForRetry() = runBlocking {
         val context = RuntimeEnvironment.getApplication()
         val phone = files.newFolder("split-selection")

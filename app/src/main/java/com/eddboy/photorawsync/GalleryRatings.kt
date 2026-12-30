@@ -21,6 +21,7 @@ import java.io.IOException
 internal class GalleryRatings(context: Context) {
     private val resolver = context.contentResolver
     private val database = GalleryRatingStore(context)
+    private val fingerprints = ImportHistory(context)
     @OptIn(ExperimentalCoroutinesApi::class)
     private val disk = Dispatchers.IO.limitedParallelism(1)
     private val scope = CoroutineScope(SupervisorJob() + disk)
@@ -105,7 +106,7 @@ internal class GalleryRatings(context: Context) {
             }
             for (record in records.filter { it.digest == null }) {
                 val file = item.files.first { record.matches(it) }
-                val digest = fingerprintMedia(resolver, file)
+                val digest = verifiedFingerprint(folder, file)
                 withContext(disk) { database.rememberDigest(folder, record, digest) }
             }
             records.first().state
@@ -147,7 +148,7 @@ internal class GalleryRatings(context: Context) {
             val known = present.mapTo(mutableSetOf(), RatedDocument::uri)
             val candidatesBySize = files.filter { it.uri.toString() !in known }.groupBy(MediaDocument::size)
             val renamed = missing.filter { it.digest != null }.groupBy(RatedDocument::size).flatMap { (size, old) ->
-                val candidates = candidatesBySize[size].orEmpty().groupBy { fingerprint(it) }
+                val candidates = candidatesBySize[size].orEmpty().groupBy { fingerprint(folder, it) }
                 old.groupBy(RatedDocument::digest).mapNotNull { (digest, originals) ->
                     val candidate = candidates[digest]?.singleOrNull() ?: return@mapNotNull null
                     val record = originals.singleOrNull() ?: return@mapNotNull null
@@ -186,16 +187,33 @@ internal class GalleryRatings(context: Context) {
     }
 
     private suspend fun rememberDigest(folder: Uri, record: RatedDocument, file: MediaDocument) {
-        val digest = fingerprint(file) ?: return
+        val digest = fingerprint(folder, file) ?: return
         withContext(disk) { database.rememberDigest(folder, record, digest) }
     }
 
-    private suspend fun fingerprint(file: MediaDocument): String? = try {
-        fingerprintMedia(resolver, file)
+    private suspend fun fingerprint(folder: Uri, file: MediaDocument): String? = try {
+        verifiedFingerprint(folder, file)
     } catch (_: IOException) {
         null
     } catch (_: SecurityException) {
         null
+    }
+
+    private suspend fun verifiedFingerprint(folder: Uri, file: MediaDocument): String {
+        val destination = folder.toString()
+        val cached = try {
+            fingerprints.fingerprint(destination, file)
+        } catch (_: SQLiteException) {
+            null
+        }
+        if (cached != null) return cached
+        val digest = fingerprintMedia(resolver, file)
+        try {
+            fingerprints.rememberFingerprint(destination, file, digest)
+        } catch (_: SQLiteException) {
+            // The rating store can still keep the verified digest for this move.
+        }
+        return digest
     }
 
     companion object {

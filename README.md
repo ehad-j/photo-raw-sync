@@ -53,7 +53,7 @@ Camera-assisted development currently supports X-T30 II RAF files over USB.
 
 ### Select, reject, and delete
 
-- In the viewer, open the three-dot menu and tap **Show rating**. Tap **Select** beside **Reject** to move an album-worthy photo into `_selected`, or tap **Reject** to move an item into `_rejected`. The viewer advances when another item is available. JPEG/RAW pairs move together and keep their rating.
+- In the viewer, open the three-dot menu and tap **Show rating**. Tap **Select** beside **Reject** to move an album-worthy photo into `_selected`, or tap **Reject** to move an item into `_rejected`. The viewer advances to the next available item while the move finishes. JPEG/RAW pairs move together and keep their rating.
 - Tap **Selected** or **Rejected** in the Gallery filter bar to browse the corresponding folder. Tap **Undo** after a move, or open an item from its filtered view and choose **Restore to Gallery** to move it back.
 - Rejected items have a red badge on their thumbnails. Use the filters to narrow the Rejected gallery before deleting.
 - Tap **Delete all** at the bottom of **Rejected** to delete the moved items shown. The button reads **Delete all shown** when a filter is active. To delete specific items, touch and hold a thumbnail, select any others, then tap **Delete** in the bottom bar. Review the confirmation’s item and file counts before choosing **Delete permanently**. A paired JPEG and RAW count as one item and two files.

@@ -64,8 +64,8 @@ Run the Gradle wrapper from the project root. Use `.\gradlew.bat` on Windows. Th
 
 ## Ratings and culling
 
-- `media_ratings.db` stores ratings and culling decisions per destination. A JPEG/RAW pair shares one rating and culling decision. Background fingerprints let the app recover unambiguous renames. Tapping the selected star again clears the rating.
-- **Select** moves photos into `_selected` and **Reject** moves files into `_rejected`. Both actions update the document aliases in the viewer and advance. **Undo** and **Restore to Gallery** use the same restore path. Opening Selected or Rejected attempts to finish earlier marked moves. Keep paired files together and preserve both files when a target name conflicts.
+- `media_ratings.db` stores ratings and culling decisions per destination. A JPEG/RAW pair shares one rating and culling decision. The rating store reuses verified Sync fingerprints for unchanged files and reads file contents when its caches miss. Fingerprints let the app recover unambiguous renames. Tapping the selected star again clears the rating.
+- **Select** moves photos into `_selected` and **Reject** moves files into `_rejected`. Both actions advance the viewer while the move runs, then update the document aliases and offer **Undo**. Accepted moves continue when the user leaves the viewer. **Undo** and **Restore to Gallery** use the same restore path. Opening Selected or Rejected attempts to finish earlier marked moves. Keep paired files together and preserve both files when a target name conflicts.
 - **Delete all** and long-press selection apply to archived items shown by the current filters. The bottom bar switches to selection controls during long-press selection. The confirmation counts gallery items and physical files separately. `RejectedDeletes.kt` revalidates the files inside `_rejected`, records fingerprints in import history before deletion, and removes rating aliases after successful deletes. A remaining variant stays available for retry if a paired deletion fails partway through.
 
 ## RAW rendering

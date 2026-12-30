@@ -38,15 +38,15 @@ internal class GalleryMoves(
     private val documents = FolderDocuments(resolver)
 
     suspend fun moveTo(folder: Uri, item: GalleryItem, target: GalleryFolder): GalleryItem =
-        withContext(Dispatchers.IO) {
-            destinationOperations.withLock {
+        destinationOperations.withLock {
+            withContext(Dispatchers.IO) {
                 try {
                     pairedSave.recoverLocked(folder)
                     val root = directory(folder, DocumentsContract.getTreeDocumentId(folder))
                     if (target == GalleryFolder.ACTIVE) {
                         if (item.filedIn(GalleryFolder.ACTIVE)) {
                             val state = ratings.setCullingFolder(folder, item, target).await()
-                            return@withLock item.withCulling(state)
+                            return@withContext item.withCulling(state)
                         }
                         val origin = item.cullingFolder
                         transfer(folder, item, filedDirectory(folder, root, origin, create = false), root, target)
