@@ -24,6 +24,14 @@ internal data class GallerySelection(
 ) {
     val rejectedOnly: Boolean get() = folder == GalleryFolder.REJECTED
 
+    /** Unreviewed media: no rating saved and not filed into the culling folders. */
+    val unreviewedOnly: Boolean get() = rating == RatingFilter.UNRATED && folder == GalleryFolder.ACTIVE
+
+    fun withFolder(folder: GalleryFolder): GallerySelection = copy(
+        folder = folder,
+        rating = if (folder != GalleryFolder.ACTIVE && rating == RatingFilter.UNRATED) RatingFilter.ALL else rating
+    )
+
     fun applyTo(items: List<GalleryItem>, keepOpen: Uri? = null): List<GalleryItem> =
         items.filter {
             (it.cullingFolder == folder && media.matches(it) &&

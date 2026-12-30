@@ -6,11 +6,16 @@ import android.database.Cursor
 import android.database.MatrixCursor
 import android.graphics.Bitmap
 import android.os.CancellationSignal
+import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import android.provider.DocumentsProvider
+import com.google.android.material.button.MaterialButton
+import com.google.android.material.navigation.NavigationBarView
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -18,8 +23,10 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowContentResolver
@@ -27,6 +34,8 @@ import java.io.File
 import java.io.FileNotFoundException
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [29], manifest = Config.NONE)
@@ -709,6 +718,11 @@ class MediaImporterTest {
         assertEquals(CullingState(stars = 5, rejected = true), rejected.single().cullingState)
         assertTrue(GallerySelection().applyTo(rejected).isEmpty())
         assertEquals(rejected, GallerySelection(folder = GalleryFolder.REJECTED).applyTo(rejected))
+        // Unreviewed means unrated and not filed into the culling folders.
+        assertTrue(GallerySelection(rating = RatingFilter.UNRATED).applyTo(rejected).isEmpty())
+        assertTrue(GallerySelection(rating = RatingFilter.UNRATED).unreviewedOnly)
+        assertFalse(GallerySelection(rating = RatingFilter.UNRATED, folder = GalleryFolder.REJECTED).unreviewedOnly)
+        assertFalse(GallerySelection().unreviewedOnly)
 
         ratings.toggleRating(destination, GalleryItem(requireNotNull(pair.rawAlternative)), 5).await()
         assertEquals(CullingState(rejected = true), ratings.applyTo(destination, items).single().cullingState)
@@ -717,6 +731,8 @@ class MediaImporterTest {
         val restored = ratings.applyTo(destination, items)
         assertEquals(items, GallerySelection().applyTo(restored))
         assertTrue(GallerySelection(folder = GalleryFolder.REJECTED).applyTo(restored).isEmpty())
+        // Unrated and unfiled again, so it shows up as unreviewed.
+        assertEquals(restored, GallerySelection(rating = RatingFilter.UNRATED).applyTo(restored))
         assertEquals(setOf("photo.jpg", "photo.raf"), phone.list()!!.toSet())
     }
 
@@ -926,6 +942,66 @@ class MediaImporterTest {
         blockMoves = false
         assertEquals(GalleryMoveSummary(1, 0, null), moves.movePending(destination, listOf(split), GalleryFolder.SELECTED))
         assertTrue(ratings.applyTo(destination, images.list(destination)).single().filedIn(GalleryFolder.SELECTED))
+    }
+
+    @Test
+    fun archiveFiltersClearUnratedAndCountOnlyFullyMovedItems() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val phone = files.newFolder("gallery-filters")
+        phone.resolve("split.jpg").writeText("split jpeg bytes")
+        phone.resolve("split.raf").writeText("split raw bytes")
+        val rejected = phone.resolve("_rejected").apply { mkdir() }
+        rejected.resolve("archived.jpg").writeText("archived jpeg bytes")
+        rejected.resolve("archived.raf").writeText("archived raw bytes")
+        registerTestDocuments(context) { file, target ->
+            file.name == "split.raf" || target == phone
+        }
+        val destination = DocumentsContract.buildTreeDocumentUri(AUTHORITY, phone.name)
+        val images = GalleryImages(context)
+        val split = images.list(destination).single { it.primary.name == "split.jpg" }
+        val failure = runCatching {
+            GalleryMoves(context).moveTo(destination, split, GalleryFolder.SELECTED)
+        }.exceptionOrNull()
+        assertTrue(failure is GalleryMoveException && failure.needsReload)
+        assertTrue(phone.resolve("_selected/split.jpg").isFile && phone.resolve("split.raf").isFile)
+        context.getSharedPreferences("folders", Context.MODE_PRIVATE).edit()
+            .putString("phone", destination.toString())
+            .putString("phone_name", phone.name)
+            .apply()
+
+        shadowOf(context).grantPermissions("${context.packageName}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
+        val controller = Robolectric.buildActivity(MainActivity::class.java)
+        val activity = controller.get()
+        activity.setTheme(R.style.Theme_PhotoRawSync)
+        controller.setup()
+        try {
+            activity.requireViewById<NavigationBarView>(R.id.main_navigation).selectedItemId = R.id.navigation_gallery
+            val selectedButton = activity.requireViewById<MaterialButton>(R.id.gallery_selected_filter)
+            val rejectedButton = activity.requireViewById<MaterialButton>(R.id.gallery_rejected_filter)
+            val unratedButton = activity.requireViewById<MaterialButton>(R.id.gallery_unrated_filter)
+            for (folderButton in listOf(rejectedButton, selectedButton)) {
+                unratedButton.performClick()
+                assertTrue(unratedButton.isChecked)
+                assertFalse(rejectedButton.isChecked)
+                assertFalse(selectedButton.isChecked)
+
+                folderButton.performClick()
+                assertTrue(folderButton.isChecked)
+                assertFalse(unratedButton.isChecked)
+            }
+            // Return to the active view before the listing loads so the pending move stays pending.
+            selectedButton.performClick()
+            withTimeout(5.seconds) {
+                while (rejectedButton.text.toString() == activity.getString(R.string.cull_rejected)) {
+                    shadowOf(Looper.getMainLooper()).idle()
+                    delay(10.milliseconds)
+                }
+            }
+            assertEquals(activity.getString(R.string.cull_selected_count, 0), selectedButton.text.toString())
+            assertEquals(activity.getString(R.string.cull_rejected_count, 1), rejectedButton.text.toString())
+        } finally {
+            controller.pause().stop().destroy()
+        }
     }
 
     @Test
