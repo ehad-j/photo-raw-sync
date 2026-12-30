@@ -2,8 +2,11 @@ package com.eddboy.photorawsync
 
 import android.view.LayoutInflater
 import android.view.View
+import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import androidx.appcompat.view.ContextThemeWrapper
+import androidx.recyclerview.widget.RecyclerView
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -21,11 +24,25 @@ class ViewerLayoutTest {
     @Config(qualifiers = "sw825dp-w825dp-h900dp")
     fun unfoldedViewerShowsFilmstripAndFitsReviewControlsOnOneRow() {
         val viewer = inflateViewer()
-        val filmstrip = viewer.requireViewById<View>(R.id.viewer_filmstrip)
-        val navigation = viewer.requireViewById<View>(R.id.viewer_rating_navigation)
+        val filmstrip = viewer.requireViewById<RecyclerView>(R.id.viewer_filmstrip)
+        val stripNavigation = viewer.requireViewById<View>(R.id.viewer_filmstrip_navigation)
+        val previous = viewer.requireViewById<View>(R.id.viewer_rating_previous)
+        val next = viewer.requireViewById<View>(R.id.viewer_rating_next)
+        val stars = viewer.requireViewById<LinearLayout>(R.id.viewer_stars)
         val actions = viewer.requireViewById<View>(R.id.viewer_culling_actions)
         viewer.requireViewById<View>(R.id.viewer_rating_editor).visibility = View.VISIBLE
-        filmstrip.visibility = View.VISIBLE
+        stripNavigation.visibility = View.VISIBLE
+        repeat(5) { LayoutInflater.from(stars.context).inflate(R.layout.item_rating_star, stars, true) }
+        filmstrip.adapter = object : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+            override fun getItemCount(): Int = 24
+
+            override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
+                val view = LayoutInflater.from(parent.context).inflate(R.layout.item_viewer_thumbnail, parent, false)
+                return object : RecyclerView.ViewHolder(view) {}
+            }
+
+            override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) = Unit
+        }
 
         val metrics = viewer.resources.displayMetrics
         val width = metrics.widthPixels
@@ -36,9 +53,12 @@ class ViewerLayoutTest {
         )
         viewer.layout(0, 0, width, height)
 
-        assertTrue(filmstrip.height > 0)
-        assertTrue(navigation.width > 0 && actions.width > 0)
-        assertTrue(navigation.right < actions.left)
+        assertTrue(filmstrip.width > 0 && filmstrip.canScrollHorizontally(1))
+        assertTrue(previous.width > 0 && next.width > 0)
+        assertTrue(previous.right <= filmstrip.left && filmstrip.right <= next.left)
+        assertTrue(next.right <= stripNavigation.width)
+        assertTrue(stars.width > 0 && actions.width > 0)
+        assertTrue(stars.right < actions.left)
     }
 
     @Test
@@ -57,6 +77,8 @@ class ViewerLayoutTest {
         val viewer = inflateViewer()
         assertNull(viewer.findViewById<View>(R.id.viewer_filmstrip))
         assertEquals(View.GONE, viewer.requireViewById<View>(R.id.viewer_filmstrip_toggle).visibility)
+        assertEquals(View.GONE, viewer.requireViewById<View>(R.id.viewer_file_identity).visibility)
+        assertEquals(View.GONE, viewer.requireViewById<View>(R.id.viewer_info).visibility)
         assertNotNull(viewer.findViewById<View>(R.id.viewer_stars))
         assertNotNull(viewer.findViewById<View>(R.id.viewer_reject))
         assertNotNull(viewer.findViewById<View>(R.id.viewer_select))

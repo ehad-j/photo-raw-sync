@@ -100,6 +100,17 @@ class ImageViewerActivity : AppCompatActivity() {
         hqButton = findViewById(R.id.viewer_hq)
         viewerMenu = findViewById(R.id.viewer_menu)
         filmstrip = findViewById(R.id.viewer_filmstrip)
+        if (filmstrip != null) {
+            findViewById<View>(R.id.viewer_controls).setBackgroundResource(R.color.viewer_wide_chrome)
+            findViewById<View>(R.id.viewer_media).updateLayoutParams<ConstraintLayout.LayoutParams> {
+                topToTop = ConstraintSet.UNSET
+                topToBottom = R.id.viewer_controls
+            }
+            findViewById<View>(R.id.viewer_info).setOnClickListener {
+                viewerMenu.close()
+                currentVersion?.let(::showMediaInfo)
+            }
+        }
         val dismissMenuOnBack = object : OnBackPressedCallback(false) {
             override fun handleOnBackPressed() = viewerMenu.close()
         }
@@ -246,7 +257,7 @@ class ImageViewerActivity : AppCompatActivity() {
             developmentSheet?.dismiss()
         }
         val isVideo = item.primary.isVideo
-        if (isVideo != (currentItem?.primary?.isVideo == true)) {
+        if (filmstrip == null && isVideo != (currentItem?.primary?.isVideo == true)) {
             findViewById<View>(R.id.viewer_media).updateLayoutParams<ConstraintLayout.LayoutParams> {
                 topToTop = if (isVideo) ConstraintSet.UNSET else ConstraintSet.PARENT_ID
                 topToBottom = if (isVideo) R.id.viewer_controls else ConstraintSet.UNSET
@@ -258,8 +269,15 @@ class ImageViewerActivity : AppCompatActivity() {
         currentMedia = version.uri
         currentVersion = version
         currentItem = item
+        filmstrip?.let { strip ->
+            findViewById<TextView>(R.id.viewer_file_name).text = version.name
+            findViewById<TextView>(R.id.viewer_position).text =
+                getString(R.string.viewer_page_position, position + 1, items.size)
+            findViewById<View>(R.id.viewer_file_identity).isVisible = true
+            findViewById<View>(R.id.viewer_toolbar_spacer).isVisible = false
+            strip.showPage(position)
+        }
         showRatingControls()
-        filmstrip?.showPage(position)
         hqButton.isVisible = !isVideo
         findViewById<View>(R.id.viewer_format).isVisible = item.rawAlternative != null
     }
@@ -399,10 +417,14 @@ class ImageViewerActivity : AppCompatActivity() {
         val strip = filmstrip
         val canBrowse = (strip?.adapter?.itemCount ?: 0) > 1
         val showFilmstrip = edit && canBrowse && filmstripExpanded
-        strip?.isVisible = showFilmstrip
+        findViewById<View>(R.id.viewer_filmstrip_navigation)?.isVisible = showFilmstrip
         findViewById<View>(R.id.viewer_review_actions)?.isVisible = showRating
         findViewById<View>(R.id.viewer_rating_editor).isVisible = showRating || showFilmstrip
         if (strip != null) {
+            findViewById<View>(R.id.viewer_info).apply {
+                isVisible = item != null
+                isEnabled = !changing
+            }
             findViewById<MaterialButton>(R.id.viewer_filmstrip_toggle).apply {
                 isVisible = canBrowse
                 isChecked = filmstripExpanded
@@ -415,9 +437,9 @@ class ImageViewerActivity : AppCompatActivity() {
         }
         ratingStars.forEachIndexed { index, button ->
             val rating = index + 1
-            button.setImageResource(
-                if (rating <= (stars ?: 0)) R.drawable.ic_rating_star_filled else R.drawable.ic_rating_star
-            )
+            val filled = rating <= (stars ?: 0)
+            button.setImageResource(if (filled) R.drawable.ic_rating_star_filled else R.drawable.ic_rating_star)
+            button.isActivated = filled
             button.isEnabled = !changing
             button.isSelected = rating == stars
             val label = ratingDescription(this, rating)
@@ -425,6 +447,9 @@ class ImageViewerActivity : AppCompatActivity() {
         }
         findViewById<MaterialButton>(R.id.viewer_reject).apply {
             isVisible = !state.selected
+            if (strip != null) {
+                setIconResource(if (state.rejected) R.drawable.ic_viewer_restore else R.drawable.ic_rejected)
+            }
             setText(when {
                 movingTo == GalleryFolder.ACTIVE -> R.string.cull_restoring
                 movingTo == GalleryFolder.REJECTED -> R.string.cull_rejecting
@@ -436,6 +461,9 @@ class ImageViewerActivity : AppCompatActivity() {
         }
         findViewById<MaterialButton>(R.id.viewer_select).apply {
             isVisible = !state.rejected && (state.selected || item?.primary?.isVideo == false)
+            if (strip != null) {
+                setIconResource(if (state.selected) R.drawable.ic_viewer_restore else R.drawable.ic_viewer_select)
+            }
             setText(when {
                 movingTo == GalleryFolder.ACTIVE -> R.string.cull_restoring
                 movingTo == GalleryFolder.SELECTED -> R.string.cull_selecting
@@ -492,13 +520,14 @@ class ImageViewerActivity : AppCompatActivity() {
         val handoffs = ViewerAction.enabledFor(media).map { action ->
             ViewerMenuView.Option(action.label, action.icon) { runAction(action, media) }
         }
-        val info = ViewerMenuView.Option(R.string.viewer_view_info, R.drawable.ic_view_info) {
-            showMediaInfo(media)
-        }
         val raf = currentRaf()
         val options = buildList {
             add(rating)
-            add(info)
+            if (filmstrip == null) {
+                add(ViewerMenuView.Option(R.string.viewer_view_info, R.drawable.ic_view_info) {
+                    showMediaInfo(media)
+                })
+            }
             if (raf != null) add(ViewerMenuView.Option(R.string.fuji_develop, R.drawable.ic_brand) {
                 openDevelopmentSheet(folder, raf)
             })

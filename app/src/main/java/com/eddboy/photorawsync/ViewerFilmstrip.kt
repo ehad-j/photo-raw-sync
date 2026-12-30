@@ -17,8 +17,10 @@ internal class ViewerFilmstrip @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null
 ) : RecyclerView(context, attrs) {
+    private val stripLayout = LinearLayoutManager(context, HORIZONTAL, false)
+
     init {
-        layoutManager = LinearLayoutManager(context, HORIZONTAL, false)
+        layoutManager = stripLayout
         itemAnimator = null
     }
 
@@ -33,7 +35,16 @@ internal class ViewerFilmstrip @JvmOverloads constructor(
 
     fun showPage(position: Int) {
         val filmstrip = adapter as? FilmstripAdapter ?: return
-        if (filmstrip.select(position)) scrollToPosition(position)
+        if (!filmstrip.select(position)) return
+
+        val thumbnailSpan = resources.getDimensionPixelSize(R.dimen.viewer_thumbnail_edge) +
+            2 * resources.getDimensionPixelSize(R.dimen.viewer_thumbnail_gutter)
+        val availableWidth = width - paddingStart - paddingEnd
+        if (availableWidth >= thumbnailSpan && filmstrip.itemCount.toLong() * thumbnailSpan > availableWidth) {
+            stripLayout.scrollToPositionWithOffset(position, (availableWidth - thumbnailSpan) / 2)
+        } else {
+            scrollToPosition(position)
+        }
     }
 
     private class FilmstripAdapter(

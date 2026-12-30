@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <dimen name="viewer_toolbar_height">56dp</dimen>
+
+    <style name="Widget.PhotoRawSync.Viewer.IconButton" parent="Widget.PhotoRawSync.IconButton">
+        <item name="android:background">?attr/selectableItemBackgroundBorderless</item>
+    </style>
+</resources>

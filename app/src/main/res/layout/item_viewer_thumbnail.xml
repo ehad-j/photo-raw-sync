@@ -1,17 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <com.google.android.material.card.MaterialCardView xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
-    android:layout_width="64dp"
-    android:layout_height="64dp"
-    android:layout_marginHorizontal="3dp"
+    android:layout_width="@dimen/viewer_thumbnail_edge"
+    android:layout_height="@dimen/viewer_thumbnail_edge"
+    android:layout_marginHorizontal="@dimen/viewer_thumbnail_gutter"
     android:layout_marginVertical="4dp"
     android:clickable="true"
     android:focusable="true"
     app:cardBackgroundColor="@color/viewer_chrome"
-    app:cardCornerRadius="8dp"
+    app:cardCornerRadius="9dp"
     app:cardElevation="0dp"
     app:strokeColor="@color/viewer_thumbnail_outline"
-    app:strokeWidth="3dp">
+    app:strokeWidth="2dp">
 
     <ImageView
         android:id="@+id/viewer_thumbnail"
