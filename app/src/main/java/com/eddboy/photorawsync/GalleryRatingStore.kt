@@ -8,7 +8,20 @@ import android.net.Uri
 import androidx.core.database.sqlite.transaction
 import java.io.IOException
 
-internal data class CullingState(val stars: Int? = null, val rejected: Boolean = false)
+internal data class CullingState(
+    val stars: Int? = null,
+    val rejected: Boolean = false,
+    val selected: Boolean = false
+) {
+    val folder: GalleryFolder get() = when {
+        rejected -> GalleryFolder.REJECTED
+        selected -> GalleryFolder.SELECTED
+        else -> GalleryFolder.ACTIVE
+    }
+
+    fun inFolder(folder: GalleryFolder): CullingState =
+        copy(rejected = folder == GalleryFolder.REJECTED, selected = folder == GalleryFolder.SELECTED)
+}
 
 internal data class RatedDocument(
     val ratingId: Long,
@@ -23,7 +36,7 @@ internal data class RatedDocument(
 }
 
 internal class GalleryRatingStore(context: Context) :
-    SQLiteOpenHelper(context, "media_ratings.db", null, 2) {
+    SQLiteOpenHelper(context, "media_ratings.db", null, 3) {
 
     override fun onConfigure(db: SQLiteDatabase) {
         db.setForeignKeyConstraintsEnabled(true)
@@ -36,7 +49,8 @@ internal class GalleryRatingStore(context: Context) :
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 folder TEXT NOT NULL,
                 stars INTEGER CHECK (stars BETWEEN 1 AND 5),
-                rejected INTEGER NOT NULL DEFAULT 0 CHECK (rejected IN (0, 1))
+                rejected INTEGER NOT NULL DEFAULT 0 CHECK (rejected IN (0, 1)),
+                selected INTEGER NOT NULL DEFAULT 0 CHECK (selected IN (0, 1))
             )
             """.trimIndent()
         )
@@ -67,12 +81,14 @@ internal class GalleryRatingStore(context: Context) :
             db.execSQL("INSERT INTO rated_documents SELECT * FROM rated_documents_v1")
             db.execSQL("DROP TABLE rated_documents_v1")
             db.execSQL("DROP TABLE ratings_v1")
+        } else if (oldVersion == 2) {
+            db.execSQL("ALTER TABLE ratings ADD COLUMN selected INTEGER NOT NULL DEFAULT 0 CHECK (selected IN (0, 1))")
         }
     }
 
     fun read(folder: Uri): List<RatedDocument> = readableDatabase.rawQuery(
         """
-        SELECT ratings.id, ratings.stars, ratings.rejected, rated_documents.uri, size, modified, digest
+        SELECT ratings.id, ratings.stars, ratings.rejected, ratings.selected, rated_documents.uri, size, modified, digest
         FROM ratings JOIN rated_documents ON rated_documents.rating_id = ratings.id
         WHERE ratings.folder = ?
         ORDER BY ratings.id DESC
@@ -84,10 +100,14 @@ internal class GalleryRatingStore(context: Context) :
                 add(
                     RatedDocument(
                         cursor.getLong(0),
-                        CullingState(if (cursor.isNull(1)) null else cursor.getInt(1), cursor.getInt(2) != 0),
-                        cursor.getString(3),
-                        if (cursor.isNull(4)) null else cursor.getLong(4),
-                        cursor.getLong(5), cursor.getString(6)
+                        CullingState(
+                            if (cursor.isNull(1)) null else cursor.getInt(1),
+                            cursor.getInt(2) != 0,
+                            cursor.getInt(3) != 0
+                        ),
+                        cursor.getString(4),
+                        if (cursor.isNull(5)) null else cursor.getLong(5),
+                        cursor.getLong(6), cursor.getString(7)
                     )
                 )
             }
@@ -105,11 +125,12 @@ internal class GalleryRatingStore(context: Context) :
             val state = transform(matches.cullingState())
             require(state.stars == null || state.stars in 1..5)
             val ids = matches.mapTo(mutableSetOf(), RatedDocument::ratingId)
-            val saved = if (state.stars == null && !state.rejected) emptyList() else {
+            val saved = if (state.stars == null && state.folder == GalleryFolder.ACTIVE) emptyList() else {
                 val ratingId = insertOrThrow("ratings", null, ContentValues().apply {
                     put("folder", folder.toString())
                     put("stars", state.stars)
                     put("rejected", state.rejected)
+                    put("selected", state.selected)
                 })
                 // Keep both variants attached when one is temporarily absent.
                 val previous = records.filter { it.ratingId in ids }.distinctBy { it.uri }
@@ -213,5 +234,6 @@ internal class GalleryRatingStore(context: Context) :
 
 internal fun List<RatedDocument>.cullingState(): CullingState = CullingState(
     stars = maxByOrNull(RatedDocument::ratingId)?.state?.stars,
-    rejected = any { it.state.rejected }
+    rejected = any { it.state.rejected },
+    selected = any { it.state.selected }
 )

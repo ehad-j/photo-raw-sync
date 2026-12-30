@@ -662,19 +662,19 @@ class MediaImporterTest {
         val ratings = GalleryRatings(context)
 
         ratings.toggleRating(destination, pair, 5).await()
-        ratings.setRejected(destination, pair, true).await()
+        ratings.setCullingFolder(destination, pair, GalleryFolder.REJECTED).await()
         val rejected = GalleryRatings(context).applyTo(destination, items)
         assertEquals(CullingState(stars = 5, rejected = true), rejected.single().cullingState)
         assertTrue(GallerySelection().applyTo(rejected).isEmpty())
-        assertEquals(rejected, GallerySelection(rejectedOnly = true).applyTo(rejected))
+        assertEquals(rejected, GallerySelection(folder = GalleryFolder.REJECTED).applyTo(rejected))
 
         ratings.toggleRating(destination, GalleryItem(requireNotNull(pair.rawAlternative)), 5).await()
         assertEquals(CullingState(rejected = true), ratings.applyTo(destination, items).single().cullingState)
 
-        ratings.setRejected(destination, pair, false).await()
+        ratings.setCullingFolder(destination, pair, GalleryFolder.ACTIVE).await()
         val restored = ratings.applyTo(destination, items)
         assertEquals(items, GallerySelection().applyTo(restored))
-        assertTrue(GallerySelection(rejectedOnly = true).applyTo(restored).isEmpty())
+        assertTrue(GallerySelection(folder = GalleryFolder.REJECTED).applyTo(restored).isEmpty())
         assertEquals(setOf("photo.jpg", "photo.raf"), phone.list()!!.toSet())
     }
 
@@ -708,6 +708,36 @@ class MediaImporterTest {
     }
 
     @Test
+    fun migratingVersionTwoRatingsKeepsRejectedItemsOutOfSelected() {
+        val context = RuntimeEnvironment.getApplication()
+        val destination = DocumentsContract.buildTreeDocumentUri(AUTHORITY, "v2-ratings")
+        context.openOrCreateDatabase("media_ratings.db", Context.MODE_PRIVATE, null).use { db ->
+            db.execSQL(
+                "CREATE TABLE ratings (id INTEGER PRIMARY KEY, folder TEXT NOT NULL, stars INTEGER, rejected INTEGER NOT NULL)"
+            )
+            db.execSQL(
+                """
+                CREATE TABLE rated_documents (
+                    rating_id INTEGER NOT NULL REFERENCES ratings(id) ON DELETE CASCADE,
+                    uri TEXT NOT NULL, size INTEGER, modified INTEGER NOT NULL, digest TEXT,
+                    PRIMARY KEY (rating_id, uri)
+                )
+                """.trimIndent()
+            )
+            db.execSQL("INSERT INTO ratings VALUES (7, ?, 3, 1)", arrayOf(destination.toString()))
+            db.execSQL("INSERT INTO rated_documents VALUES (7, 'rejected.jpg', 14, 50, 'fingerprint')")
+            db.version = 2
+        }
+
+        GalleryRatingStore(context).use { store ->
+            val record = store.read(destination).single()
+            assertEquals(CullingState(stars = 3, rejected = true), record.state)
+            assertEquals(GalleryFolder.REJECTED, record.state.folder)
+            assertEquals("fingerprint", record.digest)
+        }
+    }
+
+    @Test
     fun rejectingAPairMovesItImmediatelyAndUndoRestoresItWithItsRating() = runBlocking {
         val context = RuntimeEnvironment.getApplication()
         val card = files.newFolder("move-card")
@@ -722,10 +752,10 @@ class MediaImporterTest {
 
         val images = GalleryImages(context)
         val ratings = GalleryRatings(context)
-        val moves = RejectedMoves(context, ratings)
+        val moves = GalleryMoves(context, ratings)
         val original = images.list(destination).single()
         ratings.toggleRating(destination, original, 4).await()
-        val moved = moves.reject(destination, original.copy(rating = 4))
+        val moved = moves.moveTo(destination, original.copy(rating = 4), GalleryFolder.REJECTED)
 
         val archived = ratings.applyTo(destination, images.list(destination)).single()
         assertEquals(archived, moved)
@@ -739,16 +769,121 @@ class MediaImporterTest {
         importer.clearDeletedHistory()
         assertEquals(0, importer.sync(source, destination) {}.copied)
 
-        val undone = moves.restore(destination, moved)
+        val undone = moves.moveTo(destination, moved, GalleryFolder.ACTIVE)
         val restored = ratings.applyTo(destination, images.list(destination)).single()
         assertEquals(restored, undone)
         assertEquals(original.primary.uri, restored.primary.uri)
-        assertFalse(restored.hasArchivedFiles)
+        assertTrue(restored.filedIn(GalleryFolder.ACTIVE))
         assertFalse(restored.rejected)
         assertEquals(4, restored.rating)
         assertEquals("jpeg bytes", phone.resolve("photo.jpg").readText())
         assertEquals("raw bytes", phone.resolve("photo.raf").readText())
         assertTrue(phone.resolve("_rejected").list()!!.isEmpty())
+    }
+
+    @Test
+    fun selectingAPairMovesBothFilesAndKeepsTheRatingThroughRestore() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val card = files.newFolder("select-card")
+        val phone = files.newFolder("select-phone")
+        val rejected = phone.resolve("_rejected").apply { mkdir() }
+        rejected.resolve("reject.jpg").writeText("rejected photo")
+        for ((name, contents) in listOf("photo.jpg" to "jpeg bytes", "photo.raf" to "raw bytes")) {
+            card.resolve(name).writeText(contents)
+            phone.resolve(name).writeText(contents)
+        }
+        registerTestDocuments(context)
+        val source = DocumentsContract.buildTreeDocumentUri(AUTHORITY, card.name)
+        val destination = DocumentsContract.buildTreeDocumentUri(AUTHORITY, phone.name)
+        val images = GalleryImages(context)
+        val ratings = GalleryRatings(context)
+        val moves = GalleryMoves(context, ratings)
+        val original = images.list(destination).single { it.cullingFolder == GalleryFolder.ACTIVE }
+        ratings.toggleRating(destination, original, 4).await()
+
+        val moved = moves.moveTo(destination, original, GalleryFolder.SELECTED)
+        val items = ratings.applyTo(destination, images.list(destination))
+        val selectedFilter = GallerySelection(GalleryFilter.PHOTOS, RatingFilter.FOUR, GalleryFolder.SELECTED)
+        assertTrue(moved.filedIn(GalleryFolder.SELECTED))
+        assertEquals(moved.primary.uri, selectedFilter.applyTo(items).single().primary.uri)
+        assertEquals(4, selectedFilter.applyTo(items).single().rating)
+        assertTrue(GallerySelection().applyTo(items).isEmpty())
+        assertEquals("reject.jpg", GallerySelection(folder = GalleryFolder.REJECTED).applyTo(items).single().primary.name)
+        assertEquals(setOf("photo.jpg", "photo.raf"), phone.resolve("_selected").list()!!.toSet())
+
+        val importer = MediaImporter(context)
+        assertEquals(2, importer.sync(source, destination) {}.skipped)
+        assertEquals(2, importer.sync(source, destination, skipDeletedFiles = false) {}.skipped)
+        assertFalse(phone.resolve("photo.jpg").exists())
+
+        val restored = moves.moveTo(destination, moved, GalleryFolder.ACTIVE)
+        assertTrue(restored.filedIn(GalleryFolder.ACTIVE))
+        val afterRestore = ratings.applyTo(destination, images.list(destination))
+        assertEquals(4, GallerySelection().applyTo(afterRestore).single().rating)
+        assertTrue(selectedFilter.applyTo(afterRestore).isEmpty())
+        assertEquals("jpeg bytes", phone.resolve("photo.jpg").readText())
+        assertEquals("raw bytes", phone.resolve("photo.raf").readText())
+    }
+
+    @Test
+    fun cullingReusesImportFingerprintsAndRechecksChangedFiles() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val card = files.newFolder("cull-cache-card")
+        val phone = files.newFolder("cull-cache-phone")
+        card.resolve("photo.jpg").writeText("jpeg bytes")
+        card.resolve("photo.raf").writeText("raw bytes")
+        val phoneReads = mutableListOf<String>()
+        registerTestDocuments(context, onRead = { if (it.startsWith("${phone.name}/")) phoneReads.add(it) })
+        val source = DocumentsContract.buildTreeDocumentUri(AUTHORITY, card.name)
+        val destination = DocumentsContract.buildTreeDocumentUri(AUTHORITY, phone.name)
+        assertEquals(2, MediaImporter(context).sync(source, destination) {}.copied)
+
+        val images = GalleryImages(context)
+        val ratings = GalleryRatings(context)
+        val moves = GalleryMoves(context, ratings)
+        phoneReads.clear()
+        val selected = moves.moveTo(destination, images.list(destination).single(), GalleryFolder.SELECTED)
+        assertEquals(2, ratings.knownFingerprints(destination, selected.files).size)
+        moves.moveTo(destination, selected, GalleryFolder.ACTIVE)
+        assertTrue(phoneReads.isEmpty())
+
+        val raw = phone.resolve("photo.raf")
+        val modified = raw.lastModified()
+        raw.writeText("new bytes")
+        assertTrue(raw.setLastModified(modified + 10_000))
+        val rejected = moves.moveTo(destination, images.list(destination).single(), GalleryFolder.REJECTED)
+        assertTrue(rejected.filedIn(GalleryFolder.REJECTED))
+        assertEquals(listOf("${phone.name}/photo.raf"), phoneReads)
+        assertEquals("new bytes", phone.resolve("_rejected/photo.raf").readText())
+    }
+
+    @Test
+    fun interruptedSelectionKeepsThePairTogetherForRetry() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val phone = files.newFolder("split-selection")
+        phone.resolve("photo.jpg").writeText("jpeg bytes")
+        phone.resolve("photo.raf").writeText("raw bytes")
+        var blockMoves = true
+        registerTestDocuments(context) { file, target ->
+            blockMoves && (file.name == "photo.raf" || target == phone)
+        }
+        val destination = DocumentsContract.buildTreeDocumentUri(AUTHORITY, phone.name)
+        val images = GalleryImages(context)
+        val ratings = GalleryRatings(context)
+        val moves = GalleryMoves(context, ratings)
+        val original = images.list(destination).single()
+
+        val failure = runCatching { moves.moveTo(destination, original, GalleryFolder.SELECTED) }.exceptionOrNull()
+        assertTrue("Expected an interrupted move, got $failure", failure is GalleryMoveException && failure.needsReload)
+        assertTrue(phone.resolve("_selected/photo.jpg").isFile)
+        assertTrue(phone.resolve("photo.raf").isFile)
+        val split = ratings.applyTo(destination, images.list(destination)).single()
+        assertTrue(split.selected)
+        assertEquals(2, split.files.size)
+
+        blockMoves = false
+        assertEquals(GalleryMoveSummary(1, 0, null), moves.movePending(destination, listOf(split), GalleryFolder.SELECTED))
+        assertTrue(ratings.applyTo(destination, images.list(destination)).single().filedIn(GalleryFolder.SELECTED))
     }
 
     @Test
@@ -765,12 +900,12 @@ class MediaImporterTest {
         val ratings = GalleryRatings(context)
         val original = images.list(destination).single()
         ratings.toggleRating(destination, original, 3).await()
-        val failure = runCatching { RejectedMoves(context, ratings).reject(destination, original) }.exceptionOrNull()
-        assertTrue(failure is FileNotFoundException || failure is RejectedMoveException)
+        val failure = runCatching { GalleryMoves(context, ratings).moveTo(destination, original, GalleryFolder.REJECTED) }.exceptionOrNull()
+        assertTrue(failure is FileNotFoundException || failure is GalleryMoveException)
 
         val item = ratings.applyTo(destination, images.list(destination)).single()
         assertFalse(item.rejected)
-        assertFalse(item.hasArchivedFiles)
+        assertTrue(item.filedIn(GalleryFolder.ACTIVE))
         assertEquals(3, item.rating)
         assertTrue(phone.resolve("photo.jpg").isFile)
         assertTrue(phone.resolve("photo.raf").isFile)
@@ -790,23 +925,23 @@ class MediaImporterTest {
         val destination = DocumentsContract.buildTreeDocumentUri(AUTHORITY, phone.name)
         val images = GalleryImages(context)
         val ratings = GalleryRatings(context)
-        val mover = RejectedMoves(context, ratings)
+        val mover = GalleryMoves(context, ratings)
         val pair = images.list(destination).single()
         ratings.toggleRating(destination, pair, 3).await()
-        ratings.setRejected(destination, pair, true).await()
+        ratings.setCullingFolder(destination, pair, GalleryFolder.REJECTED).await()
 
-        val result = mover.move(destination, ratings.applyTo(destination, images.list(destination)))
+        val result = mover.movePending(destination, ratings.applyTo(destination, images.list(destination)), GalleryFolder.REJECTED)
         assertEquals(0, result.moved)
         assertEquals(1, result.failed)
         assertTrue(phone.resolve("_rejected/pair.jpg").exists())
         assertTrue(phone.resolve("pair.raf").exists())
         val split = ratings.applyTo(destination, images.list(destination)).single()
-        assertTrue(split.hasArchivedFiles)
+        assertEquals(setOf(GalleryFolder.ACTIVE, GalleryFolder.REJECTED), split.files.map { it.galleryFolder }.toSet())
         assertFalse(split.archived)
         assertEquals(3, split.rating)
 
         blockMoves = false
-        assertEquals(RejectedMoveSummary(1, 0, null), mover.move(destination, listOf(split)))
+        assertEquals(GalleryMoveSummary(1, 0, null), mover.movePending(destination, listOf(split), GalleryFolder.REJECTED))
         val moved = ratings.applyTo(destination, images.list(destination)).single()
         assertTrue(moved.archived)
         assertEquals(3, moved.rating)
@@ -826,11 +961,11 @@ class MediaImporterTest {
         val images = GalleryImages(context)
         val ratings = GalleryRatings(context)
         val original = images.list(destination).single { !it.archived }
-        ratings.setRejected(destination, original, true).await()
+        ratings.setCullingFolder(destination, original, GalleryFolder.REJECTED).await()
         val items = ratings.applyTo(destination, images.list(destination))
-        val result = RejectedMoves(context, ratings).move(destination, items)
+        val result = GalleryMoves(context, ratings).movePending(destination, items, GalleryFolder.REJECTED)
 
-        assertEquals(RejectedMoveSummary(0, 1, R.string.cull_move_conflict), result)
+        assertEquals(GalleryMoveSummary(0, 1, R.string.cull_move_conflict), result)
         assertEquals("root jpeg", phone.resolve("photo.jpg").readText())
         assertEquals("archived jpeg", archived.resolve("photo.jpg").readText())
     }
@@ -935,7 +1070,7 @@ class MediaImporterTest {
         val listing = images.list(destination)
         val pair = listing.single { it.archived }
         val root = listing.single { !it.archived }
-        val staleRootSelection = root.copy(primary = root.primary.copy(inRejectedFolder = true))
+        val staleRootSelection = root.copy(primary = root.primary.copy(galleryFolder = GalleryFolder.REJECTED))
         raw.writeText("replacement raw content")
         val deleter = RejectedDeletes(context, GalleryRatings(context))
 

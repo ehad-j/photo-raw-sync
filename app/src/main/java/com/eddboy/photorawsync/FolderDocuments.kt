@@ -61,7 +61,7 @@ internal data class MediaDocument(
     val size: Long?,
     val modified: Long = 0,
     val flags: Int = 0,
-    val inRejectedFolder: Boolean = false
+    val galleryFolder: GalleryFolder = GalleryFolder.ACTIVE
 ) {
     private val extension get() = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
 
@@ -85,10 +85,17 @@ internal data class MediaDocument(
     }
 }
 
-internal const val REJECTED_FOLDER_NAME = "_rejected"
+internal enum class GalleryFolder(val directoryName: String? = null) {
+    ACTIVE, SELECTED("_selected"), REJECTED("_rejected");
 
-internal fun Collection<MediaDocument>.rejectedDirectory(): MediaDocument? =
-    singleOrNull { it.name == REJECTED_FOLDER_NAME && it.mime == Document.MIME_TYPE_DIR }
+    companion object {
+        fun fromName(name: String?, fallback: GalleryFolder = ACTIVE): GalleryFolder =
+            entries.firstOrNull { it.name == name } ?: fallback
+    }
+}
+
+internal fun Collection<MediaDocument>.cullingDirectory(folder: GalleryFolder): MediaDocument? =
+    singleOrNull { it.name == folder.directoryName && it.mime == Document.MIME_TYPE_DIR }
 
 internal const val IMPORT_STAGING_PREFIX = ".photorawsync-"
 

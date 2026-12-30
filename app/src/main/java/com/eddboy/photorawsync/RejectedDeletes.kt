@@ -30,7 +30,7 @@ internal class RejectedDeletes(
             if (fileCount == 0) return@withLock RejectedDeleteSummary(0, 0)
             try {
                 FujiPairSave(context).recoverLocked(folder)
-                val archive = documents.children(folder).rejectedDirectory()
+                val archive = documents.children(folder).cullingDirectory(GalleryFolder.REJECTED)
                     ?: return@withLock RejectedDeleteSummary(0, fileCount)
                 val archiveId = DocumentsContract.getDocumentId(archive.uri)
                 val present = documents.children(folder, archiveId).associateBy(MediaDocument::uri)
@@ -71,7 +71,7 @@ internal class RejectedDeletes(
             // Keep the provider mutation and its metadata update together even if the view closes.
             withContext(NonCancellable) {
                 val currentArchive = documents.document(folder, archive.uri)
-                if (currentArchive.name != REJECTED_FOLDER_NAME || currentArchive.mime != Document.MIME_TYPE_DIR) {
+                if (currentArchive.name != GalleryFolder.REJECTED.directoryName || currentArchive.mime != Document.MIME_TYPE_DIR) {
                     return@withContext
                 }
                 if (files.any { !stillArchived(folder, archive, it) }) return@withContext

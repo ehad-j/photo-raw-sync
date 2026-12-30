@@ -20,11 +20,13 @@ internal enum class RatingFilter(val stars: Int? = null) {
 internal data class GallerySelection(
     val media: GalleryFilter = GalleryFilter.ALL,
     val rating: RatingFilter = RatingFilter.ALL,
-    val rejectedOnly: Boolean = false
+    val folder: GalleryFolder = GalleryFolder.ACTIVE
 ) {
+    val rejectedOnly: Boolean get() = folder == GalleryFolder.REJECTED
+
     fun applyTo(items: List<GalleryItem>, keepOpen: Uri? = null): List<GalleryItem> =
         items.filter {
-            (it.rejected == rejectedOnly && media.matches(it) &&
+            (it.cullingFolder == folder && media.matches(it) &&
                 (rating == RatingFilter.ALL || it.rating == rating.stars)) ||
                 (keepOpen != null && it.contains(keepOpen))
         }

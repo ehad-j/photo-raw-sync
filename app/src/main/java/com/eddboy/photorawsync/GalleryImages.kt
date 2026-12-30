@@ -31,13 +31,14 @@ internal class GalleryImages(private val context: Context) {
         FujiPairSave(context).listConsistently(folder) {
             val root = documents.children(folder)
             val active = groupGalleryItems(root.filter(MediaDocument::isGalleryMedia))
-            val archived = root.rejectedDirectory()?.let { directory ->
+            val filed = GalleryFolder.entries.filter { it != GalleryFolder.ACTIVE }.flatMap { location ->
+                val directory = root.cullingDirectory(location) ?: return@flatMap emptyList()
                 val id = DocumentsContract.getDocumentId(directory.uri)
                 val files = documents.children(folder, id).filter(MediaDocument::isGalleryMedia)
-                groupGalleryItems(files.map { it.copy(inRejectedFolder = true) })
-                    .map { it.copy(rejected = true) }
-            }.orEmpty()
-            (active + archived).sortedWith(galleryOrder)
+                groupGalleryItems(files.map { it.copy(galleryFolder = location) })
+                    .map { it.withCulling(it.cullingState.inFolder(location)) }
+            }
+            (active + filed).sortedWith(galleryOrder)
         }
     }
 

@@ -21,6 +21,7 @@ import java.io.IOException
 internal class GalleryRatings(context: Context) {
     private val resolver = context.contentResolver
     private val database = GalleryRatingStore(context)
+    private val fingerprints = ImportHistory(context)
     @OptIn(ExperimentalCoroutinesApi::class)
     private val disk = Dispatchers.IO.limitedParallelism(1)
     private val scope = CoroutineScope(SupervisorJob() + disk)
@@ -35,11 +36,11 @@ internal class GalleryRatings(context: Context) {
             val records = item.files.mapNotNull { file ->
                 recordsByUri[file.uri.toString()]?.firstOrNull { it.matches(file) }
             }
-            val state = records.cullingState()
-            val rejected = state.rejected || item.hasArchivedFiles
-            val display = if (item.rating == state.stars && item.rejected == rejected) item
-            else item.copy(rating = state.stars, rejected = rejected)
-            if (rejected && item.rawAlternative == null) {
+            val saved = records.cullingState()
+            val physicalFolder = item.files.firstOrNull { it.galleryFolder != GalleryFolder.ACTIVE }?.galleryFolder
+            val state = saved.inFolder(physicalFolder ?: saved.folder)
+            val display = if (item.cullingState == state) item else item.withCulling(state)
+            if (state.folder != GalleryFolder.ACTIVE && item.rawAlternative == null) {
                 records.singleOrNull()?.let { record ->
                     singlesByRating.getOrPut(record.ratingId) { mutableListOf() }.add(display)
                 }
@@ -53,7 +54,9 @@ internal class GalleryRatings(context: Context) {
             if (group.size != 2) continue
             val jpeg = group.singleOrNull { it.primary.isJpeg } ?: continue
             val raw = group.singleOrNull { it.primary.isRaw } ?: continue
-            if (jpeg.archived != raw.archived) partners[jpeg.primary.uri] = raw.primary
+            if (jpeg.cullingFolder == raw.cullingFolder && jpeg.primary.galleryFolder != raw.primary.galleryFolder) {
+                partners[jpeg.primary.uri] = raw.primary
+            }
         }
         if (partners.isEmpty()) return@withContext rated
 
@@ -67,8 +70,8 @@ internal class GalleryRatings(context: Context) {
     fun toggleRating(folder: Uri, item: GalleryItem, stars: Int): Deferred<CullingState> =
         update(folder, item) { state -> state.copy(stars = stars.takeUnless { it == state.stars }) }
 
-    fun setRejected(folder: Uri, item: GalleryItem, rejected: Boolean): Deferred<CullingState> =
-        update(folder, item) { it.copy(rejected = rejected) }
+    fun setCullingFolder(folder: Uri, item: GalleryItem, target: GalleryFolder): Deferred<CullingState> =
+        update(folder, item) { it.inFolder(target) }
 
     private fun update(
         folder: Uri,
@@ -96,16 +99,17 @@ internal class GalleryRatings(context: Context) {
     }
 
     /** Save the aliases and fingerprints before any provider URIs can change. */
-    suspend fun prepareMove(folder: Uri, item: GalleryItem) = withContext(Dispatchers.IO) {
+    suspend fun prepareMove(folder: Uri, item: GalleryItem, target: GalleryFolder): CullingState = withContext(Dispatchers.IO) {
         hashing.withLock {
             val records = withContext(disk) {
-                database.update(folder, item.files) { it.copy(rejected = true) }
+                database.update(folder, item.files) { it.inFolder(target) }
             }
             for (record in records.filter { it.digest == null }) {
                 val file = item.files.first { record.matches(it) }
-                val digest = fingerprintMedia(resolver, file)
+                val digest = verifiedFingerprint(folder, file)
                 withContext(disk) { database.rememberDigest(folder, record, digest) }
             }
+            records.first().state
         }
     }
 
@@ -144,7 +148,7 @@ internal class GalleryRatings(context: Context) {
             val known = present.mapTo(mutableSetOf(), RatedDocument::uri)
             val candidatesBySize = files.filter { it.uri.toString() !in known }.groupBy(MediaDocument::size)
             val renamed = missing.filter { it.digest != null }.groupBy(RatedDocument::size).flatMap { (size, old) ->
-                val candidates = candidatesBySize[size].orEmpty().groupBy { fingerprint(it) }
+                val candidates = candidatesBySize[size].orEmpty().groupBy { fingerprint(folder, it) }
                 old.groupBy(RatedDocument::digest).mapNotNull { (digest, originals) ->
                     val candidate = candidates[digest]?.singleOrNull() ?: return@mapNotNull null
                     val record = originals.singleOrNull() ?: return@mapNotNull null
@@ -183,16 +187,33 @@ internal class GalleryRatings(context: Context) {
     }
 
     private suspend fun rememberDigest(folder: Uri, record: RatedDocument, file: MediaDocument) {
-        val digest = fingerprint(file) ?: return
+        val digest = fingerprint(folder, file) ?: return
         withContext(disk) { database.rememberDigest(folder, record, digest) }
     }
 
-    private suspend fun fingerprint(file: MediaDocument): String? = try {
-        fingerprintMedia(resolver, file)
+    private suspend fun fingerprint(folder: Uri, file: MediaDocument): String? = try {
+        verifiedFingerprint(folder, file)
     } catch (_: IOException) {
         null
     } catch (_: SecurityException) {
         null
+    }
+
+    private suspend fun verifiedFingerprint(folder: Uri, file: MediaDocument): String {
+        val destination = folder.toString()
+        val cached = try {
+            fingerprints.fingerprint(destination, file)
+        } catch (_: SQLiteException) {
+            null
+        }
+        if (cached != null) return cached
+        val digest = fingerprintMedia(resolver, file)
+        try {
+            fingerprints.rememberFingerprint(destination, file, digest)
+        } catch (_: SQLiteException) {
+            // The rating store can still keep the verified digest for this move.
+        }
+        return digest
     }
 
     companion object {

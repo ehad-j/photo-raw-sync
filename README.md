@@ -9,7 +9,7 @@ PhotoRawSync is an Android app for importing original photos and videos from a c
 - Copy original files into a phone folder you choose. PhotoRawSync compares file contents to recognize repeat imports and adds a numbered suffix when different files share a filename.
 - Review photos and videos with zoom, JPEG/RAW switching, **HQ** previews, and file information.
 - Develop supported RAW files with a connected camera and save the result as a paired or standalone JPEG.
-- Rate files from one to five stars. Reject items into `_rejected`, restore them, or permanently delete them from the Rejected gallery.
+- Rate files from one to five stars, select favorites into `_selected`, or reject items into `_rejected`. Restore items from either view or permanently delete them from Rejected.
 - Adapt the layout to the available window width. Folder controls stack on narrow screens and sit side by side on wider foldable and tablet screens.
 
 ## Supported files
@@ -27,7 +27,7 @@ PhotoRawSync copies files Android identifies as photos or videos. It also import
 
 Sync normally reads new files from the source once, calculates their fingerprints as it copies them, and verifies the temporary copies in the phone folder before publishing them. When the phone folder contains a possible duplicate, Sync checks file contents before writing a copy.
 
-Sync automatically caches verified fingerprints for source files and for existing copies it checks in the phone folder and `_rejected`. The first content check reads the file in full. Later syncs reuse the fingerprint while the document ID, size, and modification time match.
+Sync automatically caches verified fingerprints for source files and for existing copies it checks in the phone folder, `_selected`, and `_rejected`. The first content check reads the file in full. Later syncs reuse the fingerprint while the document ID, size, and modification time match.
 4. Open **Gallery** to review, rate, or reject photos and videos. Use **Rejected** to restore files or select them for permanent deletion.
 
 ### Gallery and viewer
@@ -51,9 +51,10 @@ Camera-assisted development currently supports X-T30 II RAF files over USB.
 3. Tap **Preview** to see the camera-rendered JPEG fullscreen. Pinch to zoom, or tap **HQ** when available to load the preview at its native size.
 4. Tap **Save** to store the development settings in the RAF and replace its paired JPEG. If the RAF has no JPEG and the pairing is unambiguous, the app creates one. The **JPEG | RAW** toggle shows the developed JPEG and the original RAW capture preview. **Save as copy** exports a separate JPEG and keeps the existing pair intact.
 
-### Reject and delete
+### Select, reject, and delete
 
-- Tap **Reject** below the stars to move an item into `_rejected` inside your phone folder and advance to the next item. JPEG/RAW pairs move together and keep their rating. Tap **Undo** or open the item in **Rejected** and choose **Restore to Gallery** to move it back.
+- In the viewer, open the three-dot menu and tap **Show rating**. Tap **Select** beside **Reject** to move an album-worthy photo into `_selected`, or tap **Reject** to move an item into `_rejected`. The viewer advances to the next available item while the move finishes. JPEG/RAW pairs move together and keep their rating.
+- Tap **Selected** or **Rejected** in the Gallery filter bar to browse the corresponding folder. Tap **Undo** after a move, or open an item from its filtered view and choose **Restore to Gallery**. The viewer shows another item in that view while the restore finishes. When there are no more items to review, it returns to Gallery after restoring the photo.
 - Rejected items have a red badge on their thumbnails. Use the filters to narrow the Rejected gallery before deleting.
 - Tap **Delete all** at the bottom of **Rejected** to delete the moved items shown. The button reads **Delete all shown** when a filter is active. To delete specific items, touch and hold a thumbnail, select any others, then tap **Delete** in the bottom bar. Review the confirmation’s item and file counts before choosing **Delete permanently**. A paired JPEG and RAW count as one item and two files.
 
@@ -61,7 +62,7 @@ Camera-assisted development currently supports X-T30 II RAF files over USB.
 
 **Skip deleted files** is on by default. PhotoRawSync keeps import history for each destination folder and skips previously imported files you’ve deleted. It also records copies you delete through Rejected.
 
-Turn **Skip deleted files** off to restore missing copies on subsequent syncs. For a one-time reset, tap **Settings → Clear deleted history** and confirm. Files still in `_rejected` count as existing copies, so sync keeps them out of the main gallery with either setting.
+Turn **Skip deleted files** off to restore missing copies on subsequent syncs. For a one-time reset, tap **Settings → Clear deleted history** and confirm. Files in `_selected` and `_rejected` count as existing copies with either setting.
 
 ## Run from source
 
