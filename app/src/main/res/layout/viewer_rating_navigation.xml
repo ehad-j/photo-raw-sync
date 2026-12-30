@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/viewer_rating_navigation"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content">
+
+    <androidx.appcompat.widget.AppCompatImageButton
+        android:id="@+id/viewer_rating_previous"
+        style="@style/Widget.PhotoRawSync.Viewer.IconButton"
+        android:contentDescription="@string/rating_previous_item"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toStartOf="@id/viewer_stars"
+        app:layout_constraintHorizontal_chainStyle="packed"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent"
+        app:srcCompat="@drawable/ic_back"
+        app:tint="@color/viewer_icon" />
+
+    <LinearLayout
+        android:id="@+id/viewer_stars"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toStartOf="@id/viewer_rating_next"
+        app:layout_constraintStart_toEndOf="@id/viewer_rating_previous"
+        app:layout_constraintTop_toTopOf="parent"
+        app:layout_constraintWidth_max="@dimen/viewer_rating_stars_width" />
+
+    <androidx.appcompat.widget.AppCompatImageButton
+        android:id="@+id/viewer_rating_next"
+        style="@style/Widget.PhotoRawSync.Viewer.IconButton"
+        android:contentDescription="@string/rating_next_item"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toEndOf="@id/viewer_stars"
+        app:layout_constraintTop_toTopOf="parent"
+        app:srcCompat="@drawable/ic_forward"
+        app:tint="@color/viewer_icon" />
+</androidx.constraintlayout.widget.ConstraintLayout>

@@ -12,7 +12,7 @@
         app:layout_constraintBottom_toTopOf="@+id/viewer_rating_editor"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="parent">
+        app:layout_constraintTop_toBottomOf="@+id/viewer_controls">
 
         <androidx.viewpager2.widget.ViewPager2
             android:id="@+id/viewer_pager"
@@ -60,9 +60,9 @@
         android:id="@+id/viewer_controls"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:background="@color/viewer_photo_toolbar"
+        android:background="@color/viewer_controls_surface"
         android:gravity="center_vertical"
-        android:minHeight="60dp"
+        android:minHeight="@dimen/viewer_toolbar_height"
         android:orientation="horizontal"
         android:paddingHorizontal="10dp"
         android:paddingVertical="4dp"
@@ -72,9 +72,38 @@
 
         <androidx.appcompat.widget.AppCompatImageButton
             android:id="@+id/viewer_back"
-            style="@style/Widget.PhotoRawSync.IconButton"
+            style="@style/Widget.PhotoRawSync.Viewer.IconButton"
             android:contentDescription="@string/viewer_back"
             app:srcCompat="@drawable/ic_back" />
+
+        <LinearLayout
+            android:id="@+id/viewer_file_identity"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="4dp"
+            android:layout_marginEnd="12dp"
+            android:layout_weight="1"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/viewer_file_name"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="middle"
+                android:maxLines="1"
+                android:textAppearance="?attr/textAppearanceTitleSmall"
+                android:textColor="?attr/colorOnSurface" />
+
+            <TextView
+                android:id="@+id/viewer_position"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:textAppearance="?attr/textAppearanceBodySmall"
+                android:textColor="?attr/colorOnSurfaceVariant" />
+        </LinearLayout>
 
         <com.google.android.material.button.MaterialButtonToggleGroup
             android:id="@+id/viewer_format"
@@ -113,6 +142,7 @@
         </com.google.android.material.button.MaterialButtonToggleGroup>
 
         <Space
+            android:id="@+id/viewer_toolbar_spacer"
             android:layout_width="0dp"
             android:layout_height="0dp"
             android:layout_weight="1" />
@@ -129,13 +159,40 @@
             android:paddingHorizontal="12dp"
             android:saveEnabled="false"
             android:text="@string/viewer_hq"
-            android:textColor="@color/viewer_hq_text"
-            app:backgroundTint="@color/viewer_hq_background"
+            android:textColor="@color/viewer_toolbar_toggle_content"
+            app:backgroundTint="@color/viewer_toolbar_toggle_background"
+            app:strokeWidth="0dp" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/viewer_filmstrip_toggle"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="48dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="4dp"
+            android:checkable="true"
+            android:contentDescription="@string/viewer_show_filmstrip"
+            android:minWidth="0dp"
+            android:paddingHorizontal="0dp"
+            android:saveEnabled="false"
+            android:visibility="gone"
+            app:backgroundTint="@color/viewer_toolbar_toggle_background"
+            app:icon="@drawable/ic_filmstrip"
+            app:iconGravity="textStart"
+            app:iconPadding="0dp"
+            app:iconTint="@color/viewer_toolbar_toggle_content"
             app:strokeWidth="0dp" />
 
         <androidx.appcompat.widget.AppCompatImageButton
+            android:id="@+id/viewer_info"
+            style="@style/Widget.PhotoRawSync.Viewer.IconButton"
+            android:contentDescription="@string/viewer_view_info"
+            android:tooltipText="@string/viewer_view_info"
+            android:visibility="gone"
+            app:srcCompat="@drawable/ic_view_info" />
+
+        <androidx.appcompat.widget.AppCompatImageButton
             android:id="@+id/viewer_more"
-            style="@style/Widget.PhotoRawSync.IconButton"
+            style="@style/Widget.PhotoRawSync.Viewer.IconButton"
             android:layout_marginStart="4dp"
             android:contentDescription="@string/viewer_more_options"
             app:srcCompat="@drawable/ic_more_vertical" />
@@ -176,73 +233,11 @@
         </com.google.android.material.card.MaterialCardView>
     </com.eddboy.photorawsync.ViewerMenuView>
 
-    <LinearLayout
-        android:id="@id/viewer_rating_editor"
+    <include
+        layout="@layout/viewer_review_controls"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:background="@color/viewer_chrome"
-        android:gravity="center_horizontal"
-        android:orientation="vertical"
-        android:paddingTop="6dp"
-        android:paddingBottom="8dp"
-        android:visibility="gone"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintStart_toStartOf="parent">
-
-        <LinearLayout
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:gravity="center_vertical"
-            android:orientation="horizontal">
-
-            <androidx.appcompat.widget.AppCompatImageButton
-                android:id="@+id/viewer_rating_previous"
-                android:layout_width="48dp"
-                android:layout_height="48dp"
-                android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="@string/rating_previous_item"
-                android:scaleType="center"
-                app:srcCompat="@drawable/ic_back"
-                app:tint="@color/viewer_icon" />
-
-            <LinearLayout
-                android:id="@+id/viewer_stars"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:orientation="horizontal" />
-
-            <androidx.appcompat.widget.AppCompatImageButton
-                android:id="@+id/viewer_rating_next"
-                android:layout_width="48dp"
-                android:layout_height="48dp"
-                android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="@string/rating_next_item"
-                android:scaleType="center"
-                app:srcCompat="@drawable/ic_forward"
-                app:tint="@color/viewer_icon" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:gravity="center"
-            android:orientation="horizontal">
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/viewer_reject"
-                style="@style/Widget.PhotoRawSync.Button.Tonal"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/cull_reject" />
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/viewer_select"
-                style="@style/Widget.PhotoRawSync.Button.Tonal"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="8dp"
-                android:text="@string/cull_select" />
-        </LinearLayout>
-    </LinearLayout>
+        app:layout_constraintStart_toStartOf="parent" />
 </androidx.constraintlayout.widget.ConstraintLayout>

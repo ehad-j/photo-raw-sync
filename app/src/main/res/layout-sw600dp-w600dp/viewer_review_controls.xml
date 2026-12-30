@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/viewer_rating_editor"
+    android:layout_width="0dp"
+    android:layout_height="wrap_content"
+    android:background="@color/viewer_controls_surface"
+    android:orientation="vertical"
+    android:visibility="gone"
+    tools:ignore="Overdraw">
+
+    <androidx.constraintlayout.widget.ConstraintLayout
+        android:id="@+id/viewer_filmstrip_navigation"
+        android:layout_width="match_parent"
+        android:layout_height="64dp"
+        android:paddingHorizontal="12dp"
+        android:visibility="gone"
+        tools:ignore="InconsistentLayout">
+
+        <androidx.appcompat.widget.AppCompatImageButton
+            android:id="@+id/viewer_rating_previous"
+            style="@style/Widget.PhotoRawSync.Viewer.IconButton"
+            android:contentDescription="@string/rating_previous_item"
+            android:tooltipText="@string/rating_previous_item"
+            app:layout_constraintBottom_toBottomOf="parent"
+            app:layout_constraintEnd_toStartOf="@id/viewer_filmstrip"
+            app:layout_constraintHorizontal_chainStyle="packed"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toTopOf="parent"
+            app:srcCompat="@drawable/ic_back"
+            app:tint="@color/viewer_icon" />
+
+        <com.eddboy.photorawsync.ViewerFilmstrip
+            android:id="@+id/viewer_filmstrip"
+            android:layout_width="wrap_content"
+            android:layout_height="match_parent"
+            android:layout_marginHorizontal="4dp"
+            android:saveEnabled="false"
+            app:layout_constrainedWidth="true"
+            app:layout_constraintEnd_toStartOf="@id/viewer_rating_next"
+            app:layout_constraintStart_toEndOf="@id/viewer_rating_previous"
+            tools:ignore="InconsistentLayout" />
+
+        <androidx.appcompat.widget.AppCompatImageButton
+            android:id="@+id/viewer_rating_next"
+            style="@style/Widget.PhotoRawSync.Viewer.IconButton"
+            android:contentDescription="@string/rating_next_item"
+            android:tooltipText="@string/rating_next_item"
+            app:layout_constraintBottom_toBottomOf="parent"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toEndOf="@id/viewer_filmstrip"
+            app:layout_constraintTop_toTopOf="parent"
+            app:srcCompat="@drawable/ic_forward"
+            app:tint="@color/viewer_icon" />
+    </androidx.constraintlayout.widget.ConstraintLayout>
+
+    <androidx.constraintlayout.widget.ConstraintLayout
+        android:id="@+id/viewer_review_actions"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingHorizontal="12dp"
+        android:paddingBottom="4dp"
+        tools:ignore="InconsistentLayout">
+
+        <LinearLayout
+            android:id="@+id/viewer_stars"
+            android:layout_width="@dimen/viewer_rating_stars_width"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal" />
+
+        <include layout="@layout/viewer_culling_actions" />
+
+        <androidx.constraintlayout.helper.widget.Flow
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:importantForAccessibility="no"
+            app:constraint_referenced_ids="viewer_stars,viewer_culling_actions"
+            app:flow_horizontalGap="20dp"
+            app:flow_horizontalStyle="packed"
+            app:flow_verticalGap="4dp"
+            app:flow_wrapMode="chain"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toTopOf="parent" />
+    </androidx.constraintlayout.widget.ConstraintLayout>
+</LinearLayout>

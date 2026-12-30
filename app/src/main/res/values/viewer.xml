@@ -9,6 +9,23 @@
     <dimen name="viewer_menu_row_indent">12dp</dimen>
     <dimen name="viewer_menu_icon">24dp</dimen>
 
+    <dimen name="viewer_toolbar_height">56dp</dimen>
+    <dimen name="viewer_compact_toolbar_inset">4dp</dimen>
+    <dimen name="viewer_rating_stars_width">240dp</dimen>
+    <dimen name="viewer_thumbnail_edge">56dp</dimen>
+    <dimen name="viewer_thumbnail_gutter">3dp</dimen>
+
+    <color name="viewer_controls_surface">#17191C</color>
+
+    <string name="viewer_page_position">%1$d of %2$d</string>
+    <string name="viewer_show_filmstrip">Show filmstrip</string>
+    <string name="viewer_hide_filmstrip">Hide filmstrip</string>
+    <string name="viewer_filmstrip_video">Video, %1$s</string>
+
+    <style name="Widget.PhotoRawSync.Viewer.IconButton" parent="Widget.PhotoRawSync.IconButton">
+        <item name="android:background">?attr/selectableItemBackgroundBorderless</item>
+    </style>
+
     <style name="Widget.PhotoRawSync.ViewerMenu" parent="">
         <item name="cardBackgroundColor">@color/sync_panel</item>
         <item name="cardCornerRadius">22dp</item>

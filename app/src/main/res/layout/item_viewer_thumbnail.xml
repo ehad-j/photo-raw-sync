@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<com.google.android.material.card.MaterialCardView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="@dimen/viewer_thumbnail_edge"
+    android:layout_height="@dimen/viewer_thumbnail_edge"
+    android:layout_marginHorizontal="@dimen/viewer_thumbnail_gutter"
+    android:layout_marginVertical="4dp"
+    android:clickable="true"
+    android:focusable="true"
+    app:cardBackgroundColor="@color/viewer_chrome"
+    app:cardCornerRadius="9dp"
+    app:cardElevation="0dp"
+    app:strokeColor="@color/viewer_thumbnail_outline"
+    app:strokeWidth="2dp">
+
+    <ImageView
+        android:id="@+id/viewer_thumbnail"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:importantForAccessibility="no" />
+
+    <androidx.appcompat.widget.AppCompatImageView
+        android:id="@+id/viewer_thumbnail_play"
+        android:layout_width="28dp"
+        android:layout_height="28dp"
+        android:layout_gravity="center"
+        android:background="@drawable/gallery_format_background"
+        android:importantForAccessibility="no"
+        android:padding="4dp"
+        android:visibility="gone"
+        app:srcCompat="@drawable/ic_play"
+        app:tint="@android:color/white" />
+</com.google.android.material.card.MaterialCardView>
