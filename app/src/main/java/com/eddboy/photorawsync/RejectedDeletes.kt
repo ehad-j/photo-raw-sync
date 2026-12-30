@@ -79,7 +79,9 @@ internal class RejectedDeletes(
                 for ((file, digest) in digests) {
                     if (!stillArchived(folder, archive, file)) break
                     // Save the fingerprint before the file is gone, including manually added media.
-                    history.rememberArchivedCopy(folder.toString(), digest, file.name)
+                    val destination = folder.toString()
+                    history.rememberArchivedCopy(destination, digest, file.name)
+                    history.forgetFingerprint(destination, file)
                     if (!DocumentsContract.deleteDocument(resolver, file.uri)) break
                     deleted++
                     ratings.forgetDeleted(folder, file)
