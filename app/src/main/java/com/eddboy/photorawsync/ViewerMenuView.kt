@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.AttributeSet
 import android.view.LayoutInflater
 import android.view.View
+import android.view.View.MeasureSpec
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.TextView
@@ -43,7 +44,22 @@ class ViewerMenuView @JvmOverloads constructor(
         // The list only exists once the layout has finished inflating, so it is looked up here
         // rather than from the constructor.
         val list = requireViewById<RecyclerView>(R.id.viewer_menu_list)
-        list.adapter = MenuRows(options) { option ->
+        // Measure every row up front so they can all be pinned to the widest one from the
+        // start. RecyclerView binds and measures rows in order, so a row bound before the
+        // widest is known would otherwise be locked to its own narrower width, leaving dead
+        // space to its right that taps can't select.
+        val inflater = LayoutInflater.from(context)
+        val size = resources.displayMetrics.widthPixels
+        val rowWidth = options.maxOf { option ->
+            val row = inflater.inflate(R.layout.item_viewer_menu, list, false)
+            row.requireViewById<TextView>(R.id.viewer_menu_label).setText(option.label)
+            row.measure(
+                MeasureSpec.makeMeasureSpec(size, MeasureSpec.AT_MOST),
+                MeasureSpec.makeMeasureSpec(size, MeasureSpec.AT_MOST)
+            )
+            row.measuredWidth
+        }
+        list.adapter = MenuRows(options, rowWidth) { option ->
             close()
             option.onSelect()
         }
@@ -63,6 +79,7 @@ class ViewerMenuView @JvmOverloads constructor(
 
     private class MenuRows(
         private val options: List<Option>,
+        private val rowWidth: Int,
         private val onSelect: (Option) -> Unit
     ) : RecyclerView.Adapter<Row>() {
         override fun getItemCount(): Int = options.size
@@ -74,6 +91,12 @@ class ViewerMenuView @JvmOverloads constructor(
             val option = options[position]
             holder.icon.setImageResource(option.icon)
             holder.label.setText(option.label)
+            // Rows are wrap_content, so a short label leaves dead space to its right
+            // that the card swallows (taps there do nothing). Pinning every row to the
+            // width measured for the widest option up front makes the whole row the
+            // tap target. RecyclerView caps anything wider than the panel, where
+            // labels ellipsize.
+            holder.itemView.layoutParams.width = rowWidth
             holder.itemView.setOnClickListener { onSelect(option) }
         }
     }
