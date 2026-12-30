@@ -6,6 +6,7 @@
     <dimen name="sync_folder_pair_top_margin">24dp</dimen>
     <dimen name="sync_settings_dialog_width">464dp</dimen>
     <dimen name="gallery_column_width">144dp</dimen>
+    <bool name="gallery_wide_thumbnails">true</bool>
     <dimen name="gallery_grid_gutter">28dp</dimen>
 
     <style name="Widget.PhotoRawSync.FolderPair" parent="">

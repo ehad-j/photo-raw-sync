@@ -180,7 +180,9 @@ internal class FujiPairSave(private val context: Context) {
             }
             directory.find(member.stage)?.let(directory::remove)
         }
-        GalleryRatings.get(context).replaceDocuments(folder, members.mapNotNull(Member::original), restored)
+        val originals = members.mapNotNull(Member::original)
+        GalleryThumbnailCache.get(context).invalidate((originals + restored.keys).mapTo(mutableSetOf(), MediaDocument::uri))
+        GalleryRatings.get(context).replaceDocuments(folder, originals, restored)
     }
 
     private suspend fun finish(
@@ -206,9 +208,9 @@ internal class FujiPairSave(private val context: Context) {
                 history.rememberReplacement(destination, file.name, original, member.editedDigest, member.editedSize)
             }
         }
-        GalleryRatings.get(context).replaceDocuments(
-            folder, members.mapNotNull(Member::original), updated.mapValues { it.value.editedDigest }
-        )
+        val originals = members.mapNotNull(Member::original)
+        GalleryThumbnailCache.get(context).invalidate((originals + updated.keys).mapTo(mutableSetOf(), MediaDocument::uri))
+        GalleryRatings.get(context).replaceDocuments(folder, originals, updated.mapValues { it.value.editedDigest })
         for (member in members) directory.find(member.backup)?.let(directory::remove)
         return updated.keys.toList()
     }

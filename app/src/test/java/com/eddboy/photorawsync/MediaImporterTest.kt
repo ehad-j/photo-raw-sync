@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.pm.ProviderInfo
 import android.database.Cursor
 import android.database.MatrixCursor
+import android.graphics.Bitmap
 import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
@@ -20,6 +21,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowContentResolver
 import java.io.File
 import java.io.FileNotFoundException
@@ -317,6 +319,46 @@ class MediaImporterTest {
         assertEquals(gallery, GalleryFilter.ALL.applyTo(gallery))
         assertEquals(listOf("newer.RAF", "older.JPG"), GalleryFilter.PHOTOS.applyTo(gallery).map { it.primary.name })
         assertEquals(listOf("clip.MP4"), GalleryFilter.VIDEOS.applyTo(gallery).map { it.primary.name })
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun galleryPrebuildsBothSizesForTheFirstTwelveItems() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val phone = files.newFolder("warm-thumbnails")
+        val image = Bitmap.createBitmap(640, 480, Bitmap.Config.ARGB_8888)
+        for (number in 1..13) {
+            val file = phone.resolve("frame-$number.jpg")
+            file.outputStream().use { assertTrue(image.compress(Bitmap.CompressFormat.JPEG, 90, it)) }
+            assertTrue(file.setLastModified(1_700_000_000_000L + number * 10_000L))
+        }
+        phone.resolve("frame-13.raf").writeText("paired RAW")
+        val reads = mutableListOf<String>()
+        registerTestDocuments(context, onRead = { reads.add(it) })
+        val folder = DocumentsContract.buildTreeDocumentUri(AUTHORITY, phone.name)
+        val images = GalleryImages(context)
+
+        images.prebuildFirstRows(folder)
+
+        val cache = GalleryThumbnailCache.get(context)
+        val items = images.list(folder)
+        assertEquals("frame-13.jpg", items.first().primary.name)
+        for (item in items.take(12)) {
+            for (size in GalleryThumbnailSize.entries) {
+                assertTrue(cache.hasStored(GalleryThumbnailKey(item.primary, size)))
+            }
+        }
+        for (size in GalleryThumbnailSize.entries) {
+            assertFalse(cache.hasStored(GalleryThumbnailKey(items.last().primary, size)))
+        }
+        assertTrue(reads.none { it.endsWith(".raf") })
+        assertEquals(12, reads.size)
+        for (size in GalleryThumbnailSize.entries) {
+            val thumbnail = requireNotNull(images.thumbnail(items.first().primary, size))
+            assertEquals(size.edge, thumbnail.width)
+            assertEquals(size.edge, thumbnail.height)
+        }
+        assertEquals(12, reads.size)
     }
 
     @Test

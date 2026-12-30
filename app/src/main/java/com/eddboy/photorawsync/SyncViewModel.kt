@@ -49,9 +49,11 @@ internal class SyncViewModel(application: Application) : AndroidViewModel(applic
     private val preferences = application.getSharedPreferences("folders", Application.MODE_PRIVATE)
     private val resolver = application.contentResolver
     private val importer = MediaImporter(application)
+    private val galleryImages by lazy { GalleryImages(application) }
     private val cards = CameraCards(application)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var refreshJob: Job? = null
+    private var thumbnailWarmup: Job? = null
     private val mutableState = MutableStateFlow(
         SyncScreenState(
             card = savedFolder(FolderRole.CARD),
@@ -130,6 +132,7 @@ internal class SyncViewModel(application: Application) : AndroidViewModel(applic
                     if (previous != null && previous != uri) releaseUnusedGrant(previous)
                 } else {
                     val previous = savedFolder(role)
+                    if (role == FolderRole.PHONE && previous?.uri != uri) thumbnailWarmup?.cancel()
                     preferences.edit()
                         .putString(role.key, uri.toString())
                         .putString("${role.key}_name", name)
@@ -176,6 +179,7 @@ internal class SyncViewModel(application: Application) : AndroidViewModel(applic
         val phone = current.phone ?: return
         if (current.busy) return
         val skipDeleted = skipDeletedFiles
+        thumbnailWarmup?.cancel()
 
         mutableState.value = current.copy(
             syncing = true, progress = ImportProgress(), completed = false, error = null,
@@ -189,6 +193,7 @@ internal class SyncViewModel(application: Application) : AndroidViewModel(applic
                     }
                 }
                 mutableState.update { it.copy(syncing = false, progress = result, completed = true) }
+                prebuildGallery(phone.uri)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -196,6 +201,18 @@ internal class SyncViewModel(application: Application) : AndroidViewModel(applic
                 val message = if (e is SyncException) e.message.orEmpty()
                     else "Sync stopped. Check that both folders are available and the phone has free space."
                 showError(message)
+            }
+        }
+    }
+
+    private fun prebuildGallery(folder: Uri) {
+        thumbnailWarmup = scope.launch(Dispatchers.IO) {
+            try {
+                galleryImages.prebuildFirstRows(folder)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Could not prebuild Gallery thumbnails", e)
             }
         }
     }
