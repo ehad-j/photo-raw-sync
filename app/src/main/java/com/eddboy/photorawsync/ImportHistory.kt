@@ -8,7 +8,7 @@ import androidx.core.database.sqlite.transaction
 import java.io.IOException
 
 internal class ImportHistory(context: Context) :
-    SQLiteOpenHelper(context, "import_history.db", null, 4) {
+    SQLiteOpenHelper(context, "import_history.db", null, 5) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -26,6 +26,7 @@ internal class ImportHistory(context: Context) :
             """.trimIndent()
         )
         createReplacements(db)
+        createSourceFingerprints(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -37,6 +38,52 @@ internal class ImportHistory(context: Context) :
             db.execSQL("ALTER TABLE imports ADD COLUMN skip_missing INTEGER NOT NULL DEFAULT 1")
         }
         if (oldVersion < 4) createReplacements(db)
+        if (oldVersion < 5) createSourceFingerprints(db)
+    }
+
+    private fun createSourceFingerprints(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE source_fingerprints (
+                destination TEXT NOT NULL,
+                uri TEXT NOT NULL,
+                size INTEGER NOT NULL,
+                modified INTEGER NOT NULL,
+                digest TEXT NOT NULL,
+                PRIMARY KEY (destination, uri)
+            )
+            """.trimIndent()
+        )
+    }
+
+    fun sourceFingerprint(destination: String, file: MediaDocument): String? {
+        val size = file.size ?: return null
+        if (file.modified <= 0) return null
+        return readableDatabase.rawQuery(
+            """
+            SELECT digest FROM source_fingerprints
+            WHERE destination = ? AND uri = ? AND size = ? AND modified = ?
+            """.trimIndent(),
+            arrayOf(destination, file.uri.toString(), size.toString(), file.modified.toString())
+        ).use { if (it.moveToFirst()) it.getString(0) else null }
+    }
+
+    fun rememberSourceFingerprint(destination: String, file: MediaDocument, digest: String) {
+        val size = file.size ?: return
+        if (file.modified <= 0) return
+        writableDatabase.replaceOrThrow("source_fingerprints", null, ContentValues().apply {
+            put("destination", destination)
+            put("uri", file.uri.toString())
+            put("size", size)
+            put("modified", file.modified)
+            put("digest", digest)
+        })
+    }
+
+    fun forgetSourceFingerprint(destination: String, file: MediaDocument) {
+        writableDatabase.delete(
+            "source_fingerprints", "destination = ? AND uri = ?", arrayOf(destination, file.uri.toString())
+        )
     }
 
     private fun createReplacements(db: SQLiteDatabase) {

@@ -23,7 +23,7 @@ PhotoRawSync copies files Android identifies as photos or videos. It also import
 
 1. Connect your card reader to your phone and select the card under **From SD card → Select device**. The first time, approve the folder in Android’s picker. To pick a source folder manually, tap **Choose a folder instead**.
 2. Under **To phone**, choose or create a folder for your imports.
-3. Tap **Sync** to import the originals.
+3. Tap **Sync** to import the originals. Repeat syncs reuse verified fingerprints for source files whose document ID, size, and modification time still match. Sync reads file contents when it first sees a file, its metadata changes, or the storage provider omits the size or modification time.
 4. Open **Gallery** to review, rate, or reject photos and videos. Use **Rejected** to restore files or select them for permanent deletion.
 
 ### Gallery and viewer
