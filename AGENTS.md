@@ -55,10 +55,12 @@ Run the Gradle wrapper from the project root. Use `.\gradlew.bat` on Windows. Th
 ```
 
 - `CameraCardsTest` covers mounted-card filtering, initial picker location, and reuse of a persisted approval.
-- `MediaImporterTest` exercises SAF imports, journal and ratings migrations, duplicate detection, gallery filtering and pairing, reject and restore moves, partial failures, permanent deletion, and resync behavior. It runs on the host with Robolectric at API 29.
+- `MediaImporterTest` exercises SAF imports, journal and ratings migrations, duplicate detection, gallery filtering and pairing, Select, Reject, Restore, partial failures, permanent deletion, and resync behavior. It runs on the host with Robolectric at API 29.
+- `ViewerSessionTest` covers accepted moves finishing after the viewer closes and Restore paging past photos that are already restored or still moving.
 - `ViewerActionsTest` covers the Share and Open with intents and temporary read grants. `MediaInfoReaderTest` covers EXIF fields, recorded timestamp parsing, and dimension orientation.
 - `RafPreviewTest` covers reading the embedded JPEG range from a large RAF and rejecting invalid ranges.
-- Check the Gallery and viewer at Fold cover and inner widths with real camera files. Exercise paired and standalone files, mixed photo and video paging, fullscreen, HQ reset, and metadata for the active variant. For culling, verify Reject and Undo, filtered deletion and cancellation, and the bottom controls on the cover display.
+- Check the Gallery and viewer at Fold cover and inner widths with real camera files. Exercise paired and standalone files, mixed photo and video paging, fullscreen, HQ reset, and metadata for the active variant.
+- On the cover display, verify that Select and Reject advance while a JPEG/RAW pair moves and that Undo restores both files. In Selected and Rejected, check that Restore advances while other items remain and returns to Gallery after the last restore succeeds. Check Rejected deletion, cancellation, and the bottom controls.
 - Check video visibility and playback separately. The Fold emulator rejected a 3840 × 2880 10-bit HEVC clip at decode time, so use a compatible H.264 sample to verify playback controls there.
 - A virtual SD card can exercise detection, the Android picker, and saved grants on an emulator. Use a physical phone and reader to verify hardware compatibility.
 
