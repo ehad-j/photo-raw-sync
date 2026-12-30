@@ -154,15 +154,16 @@ internal class FujiJpegExporter(context: Context) {
     private suspend fun publishCopy(folder: Uri, raf: MediaDocument, suffix: String, jpeg: File): String {
         val rootId = DocumentsContract.getTreeDocumentId(folder)
         val roots = documents.children(folder, rootId)
-        val parentId = if (raf.inRejectedFolder) {
-            val archive = roots.rejectedDirectory() ?: throw FujiExportException(R.string.fuji_raf_open_failed)
+        val parentId = if (raf.galleryFolder != GalleryFolder.ACTIVE) {
+            val archive = roots.cullingDirectory(raf.galleryFolder)
+                ?: throw FujiExportException(R.string.fuji_raf_open_failed)
             DocumentsContract.getDocumentId(archive.uri)
         } else {
             rootId
         }
         val siblings = if (parentId == rootId) roots else documents.children(folder, parentId)
         val source = siblings.firstOrNull { it.uri == raf.uri } ?: throw FujiExportException(R.string.fuji_raf_open_failed)
-        // Rejected can show files from the archive as well as the destination root.
+        // A culling view can show files from its subfolder as well as pending files from the root.
         val galleryFiles = if (parentId == rootId) siblings else siblings + roots
         val name = availableStandaloneJpegName("${source.name.substringBeforeLast('.')}-$suffix.jpg", galleryFiles)
         val parent = DocumentsContract.buildDocumentUriUsingTree(folder, parentId)

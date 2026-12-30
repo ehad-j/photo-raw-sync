@@ -73,9 +73,9 @@ internal class FujiPairSave(private val context: Context) {
     ): GalleryItem {
         recover(folder)
         val rootId = DocumentsContract.getTreeDocumentId(folder)
-        val parent = if (raf.inRejectedFolder) {
-            val archive = documents.children(folder, rootId).rejectedDirectory()
-                ?: throw IOException("Could not find the rejected folder")
+        val parent = if (raf.galleryFolder != GalleryFolder.ACTIVE) {
+            val archive = documents.children(folder, rootId).cullingDirectory(raf.galleryFolder)
+                ?: throw IOException("Could not find the photo’s folder")
             DocumentsContract.getDocumentId(archive.uri)
         } else rootId
         val directory = Directory(folder, parent)
@@ -139,8 +139,8 @@ internal class FujiPairSave(private val context: Context) {
                 journal.delete()
                 destinationFileChanges.update { it + 1 }
                 item.copy(
-                    primary = updated[1].copy(inRejectedFolder = raf.inRejectedFolder),
-                    rawAlternative = updated[0].copy(inRejectedFolder = raf.inRejectedFolder)
+                    primary = updated[1].copy(galleryFolder = raf.galleryFolder),
+                    rawAlternative = updated[0].copy(galleryFolder = raf.galleryFolder)
                 )
             }
         } catch (error: Exception) {

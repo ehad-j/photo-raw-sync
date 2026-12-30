@@ -104,10 +104,12 @@ internal class MediaImporter(private val context: Context) {
         val suppressedNames = if (skipDeletedFiles) history.suppressedNames(destinationKey) else emptySet()
         val replacements = history.replacements(destinationKey)
         val presentCopies = ExistingCopies(destinationFiles.values, replacements, destinationKey, history)
-        val archivedCopies by lazy {
-            val archive = destinationFiles.values.rejectedDirectory()
-            val files = if (archive == null) emptyList() else folderOperation("Couldn’t check existing files in _rejected.") {
-                documents.children(destination, DocumentsContract.getDocumentId(archive.uri))
+        val filedCopies by lazy {
+            val files = GalleryFolder.entries.filter { it != GalleryFolder.ACTIVE }.flatMap { folder ->
+                val directory = destinationFiles.values.cullingDirectory(folder) ?: return@flatMap emptyList()
+                folderOperation("Couldn’t check existing files in ${directory.name}.") {
+                    documents.children(destination, DocumentsContract.getDocumentId(directory.uri))
+                }
             }
             ExistingCopies(files, replacements, destinationKey, history)
         }
@@ -115,7 +117,7 @@ internal class MediaImporter(private val context: Context) {
         suspend fun alreadyImported(digest: String, size: Long?): Boolean =
             digest in recovered ||
                 (skipDeletedFiles && digest !in clearedDigests && history.contains(destinationKey, digest)) ||
-                presentCopies.contains(digest, size) || archivedCopies.contains(digest, size)
+                presentCopies.contains(digest, size) || filedCopies.contains(digest, size)
 
         val sizeWeighted = media.all { it.size != null }
         fun weight(file: MediaDocument): Double =
@@ -139,7 +141,7 @@ internal class MediaImporter(private val context: Context) {
                 // Probe likely duplicates before writing. Size and history names only select the read order.
                 val digestBeforeCopy = cachedDigest ?: if (
                     file.size == null || file.name.lowercase(Locale.ROOT) in suppressedNames ||
-                    presentCopies.hasPossibleSize(file.size) || archivedCopies.hasPossibleSize(file.size)
+                    presentCopies.hasPossibleSize(file.size) || filedCopies.hasPossibleSize(file.size)
                 ) {
                     fingerprintMedia(resolver, file) { bytes -> fileBytes = bytes }
                 } else {

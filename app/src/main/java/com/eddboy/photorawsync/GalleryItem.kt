@@ -7,15 +7,21 @@ internal data class GalleryItem(
     val primary: MediaDocument,
     val rawAlternative: MediaDocument? = null,
     val rating: Int? = null,
-    val rejected: Boolean = false
+    val rejected: Boolean = false,
+    val selected: Boolean = false
 ) {
-    val cullingState: CullingState get() = CullingState(rating, rejected)
+    val cullingState: CullingState get() = CullingState(rating, rejected, selected)
+    val cullingFolder: GalleryFolder get() = cullingState.folder
+
+    fun withCulling(state: CullingState): GalleryItem =
+        copy(rating = state.stars, rejected = state.rejected, selected = state.selected)
 
     val files: List<MediaDocument>
         get() = listOfNotNull(primary, rawAlternative)
 
-    val hasArchivedFiles: Boolean get() = files.any(MediaDocument::inRejectedFolder)
-    val archived: Boolean get() = files.all(MediaDocument::inRejectedFolder)
+    val archived: Boolean get() = filedIn(GalleryFolder.REJECTED)
+
+    fun filedIn(folder: GalleryFolder): Boolean = files.all { it.galleryFolder == folder }
 
     val modified: Long
         get() = maxOf(primary.modified, rawAlternative?.modified ?: primary.modified)

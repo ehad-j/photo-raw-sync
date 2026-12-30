@@ -52,7 +52,7 @@ class GalleryFragment : Fragment(R.layout.screen_gallery) {
     private var adapter: ThumbnailAdapter? = null
     private var listedFolder: SelectedFolder? = null
     private var loadedItems: List<GalleryItem>? = null
-    private var movingRejected = false
+    private var movingItems = false
     private var triedEarlierMoves = false
     private var deletingRejected = false
     private var selectingRejected = false
@@ -66,7 +66,10 @@ class GalleryFragment : Fragment(R.layout.screen_gallery) {
         selection = GallerySelection(
             GalleryFilter.fromName(savedInstanceState?.getString(SELECTED_FILTER)),
             RatingFilter.fromName(savedInstanceState?.getString(SELECTED_RATING_FILTER)),
-            savedInstanceState?.getBoolean(REJECTED_ONLY) ?: false
+            GalleryFolder.fromName(
+                savedInstanceState?.getString(CULLING_FOLDER),
+                if (savedInstanceState?.getBoolean(REJECTED_ONLY) == true) GalleryFolder.REJECTED else GalleryFolder.ACTIVE
+            )
         )
     }
 
@@ -80,7 +83,7 @@ class GalleryFragment : Fragment(R.layout.screen_gallery) {
             scope, galleryImages, startSelection = ::selectRejectedItem
         ) { item ->
             when {
-                movingRejected || deletingRejected -> Unit
+                movingItems || deletingRejected -> Unit
                 selectingRejected -> {
                     if (item.archived) {
                         val uri = item.primary.uri
@@ -141,22 +144,26 @@ class GalleryFragment : Fragment(R.layout.screen_gallery) {
             }
         }
         bindRatingFilter(row, grid)
-        (layoutInflater.inflate(R.layout.item_gallery_filter, row, false) as MaterialButton).apply {
-            id = R.id.gallery_rejected_filter
-            setText(R.string.cull_rejected)
-            isChecked = selection.rejectedOnly
-            setOnClickListener {
-                selection = selection.copy(rejectedOnly = !selection.rejectedOnly)
-                if (!selection.rejectedOnly) {
-                    resetDeleteSelection()
-                    triedEarlierMoves = false
-                }
-                isChecked = selection.rejectedOnly
+        val folderButtons = listOf(GalleryFolder.SELECTED, GalleryFolder.REJECTED).associateWith { folder ->
+            (layoutInflater.inflate(R.layout.item_gallery_filter, row, false) as MaterialButton).apply {
+                val selected = folder == GalleryFolder.SELECTED
+                id = if (selected) R.id.gallery_selected_filter else R.id.gallery_rejected_filter
+                setText(if (selected) R.string.cull_selected else R.string.cull_rejected)
+                isChecked = selection.folder == folder
+                row.addView(this)
+            }
+        }
+        folderButtons.forEach { (folder, button) ->
+            button.setOnClickListener {
+                val target = if (selection.folder == folder) GalleryFolder.ACTIVE else folder
+                selection = selection.copy(folder = target)
+                if (!selection.rejectedOnly) resetDeleteSelection()
+                triedEarlierMoves = false
+                folderButtons.forEach { (location, filter) -> filter.isChecked = location == target }
                 renderItems()
-                moveEarlierRejections()
+                moveEarlierCulling()
                 grid.scrollToPosition(0)
             }
-            row.addView(this)
         }
     }
 
@@ -200,7 +207,7 @@ class GalleryFragment : Fragment(R.layout.screen_gallery) {
         super.onSaveInstanceState(outState)
         outState.putString(SELECTED_FILTER, selection.media.name)
         outState.putString(SELECTED_RATING_FILTER, selection.rating.name)
-        outState.putBoolean(REJECTED_ONLY, selection.rejectedOnly)
+        outState.putString(CULLING_FOLDER, selection.folder.name)
     }
 
     override fun onResume() {
@@ -284,24 +291,27 @@ class GalleryFragment : Fragment(R.layout.screen_gallery) {
                     items
                 }
                 renderItems()
-                moveEarlierRejections()
+                moveEarlierCulling()
             }
         }
     }
 
-    private fun moveEarlierRejections() {
+    private fun moveEarlierCulling() {
         val folder = listedFolder ?: return
-        if (!selection.rejectedOnly || triedEarlierMoves || movingRejected || selectingRejected || deletingRejected) return
-        val items = loadedItems.orEmpty().filter { it.rejected && !it.archived }
+        val target = selection.folder
+        if (target == GalleryFolder.ACTIVE || triedEarlierMoves || movingItems || selectingRejected || deletingRejected) {
+            return
+        }
+        val items = loadedItems.orEmpty().filter { it.cullingFolder == target && !it.filedIn(target) }
         if (items.isEmpty()) return
 
         triedEarlierMoves = true
-        val mover = RejectedMoves(requireContext().applicationContext)
+        val mover = GalleryMoves(requireContext().applicationContext)
         viewScope?.launch {
-            movingRejected = true
+            movingItems = true
             renderItems()
             try {
-                val result = mover.move(folder.uri, items)
+                val result = mover.movePending(folder.uri, items, target)
                 if (result.failed > 0) {
                     Snackbar.make(
                         requireView(), result.explanation ?: R.string.cull_move_failed, Snackbar.LENGTH_LONG
@@ -309,11 +319,14 @@ class GalleryFragment : Fragment(R.layout.screen_gallery) {
                 }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
-                val reason = (e as? RejectedMoveException)?.explanation ?: R.string.cull_move_failed
+                val reason = (e as? GalleryMoveException)?.explanation ?: R.string.cull_move_failed
                 Snackbar.make(requireView(), reason, Snackbar.LENGTH_LONG).show()
             } finally {
-                movingRejected = false
-                if (view != null) renderItems()
+                movingItems = false
+                if (view != null) {
+                    renderItems()
+                    if (selection.folder != target) moveEarlierCulling()
+                }
             }
         }
     }
@@ -322,7 +335,7 @@ class GalleryFragment : Fragment(R.layout.screen_gallery) {
         loadedItems?.let { selection.applyTo(it) }?.filter(GalleryItem::archived).orEmpty()
 
     private fun selectRejectedItem(item: GalleryItem): Boolean {
-        if (!selection.rejectedOnly || movingRejected || deletingRejected ||
+        if (!selection.rejectedOnly || movingItems || deletingRejected ||
             archivedItems().none { it.primary.uri == item.primary.uri }
         ) return false
         selectingRejected = true
@@ -349,7 +362,7 @@ class GalleryFragment : Fragment(R.layout.screen_gallery) {
 
     private fun confirmDeleteRejected(allShown: Boolean = false) {
         val folder = listedFolder ?: return
-        if (movingRejected || deletingRejected || !selection.rejectedOnly) return
+        if (movingItems || deletingRejected || !selection.rejectedOnly) return
         if (!allShown && !selectingRejected) return
         val archived = archivedItems()
         val items = if (allShown) archived else archived.filter { it.primary.uri in selectedRejected }
@@ -406,7 +419,7 @@ class GalleryFragment : Fragment(R.layout.screen_gallery) {
         val view = requireView()
         view.requireViewById<MaterialButton>(R.id.gallery_delete_all_rejected).apply {
             isVisible = selection.rejectedOnly && !selectingRejected && (archived.isNotEmpty() || deletingRejected)
-            isEnabled = archived.isNotEmpty() && !movingRejected && !deletingRejected
+            isEnabled = archived.isNotEmpty() && !movingItems && !deletingRejected
             setText(when {
                 deletingRejected -> R.string.cull_deleting
                 selection.rating != RatingFilter.ALL || selection.media != GalleryFilter.ALL ->
@@ -445,6 +458,7 @@ class GalleryFragment : Fragment(R.layout.screen_gallery) {
         if (items != null) {
             val emptyMessage = when {
                 selection.rating != RatingFilter.ALL -> R.string.rating_no_matches
+                selection.folder == GalleryFolder.SELECTED -> R.string.cull_empty_selected
                 selection.rejectedOnly -> R.string.cull_empty_rejected
                 else -> selection.media.emptyMessage
             }
@@ -468,6 +482,7 @@ class GalleryFragment : Fragment(R.layout.screen_gallery) {
         private const val SELECTED_FILTER = "selected_gallery_filter"
         private const val SELECTED_RATING_FILTER = "selected_rating_filter"
         private const val REJECTED_ONLY = "rejected_only"
+        private const val CULLING_FOLDER = "gallery_culling_folder"
     }
 }
 

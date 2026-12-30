@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <item name="gallery_rating_filter" type="id" />
+    <item name="gallery_selected_filter" type="id" />
     <item name="gallery_rejected_filter" type="id" />
     <dimen name="rating_filter_icon">18dp</dimen>
     <string name="rating_filter">Rating</string>
@@ -12,6 +13,11 @@
     <string name="rating_clear_selected">Clear rating (%1$s)</string>
     <string name="rating_previous_item">Previous item</string>
     <string name="rating_next_item">Next item</string>
+    <string name="cull_select">Select</string>
+    <string name="cull_selected">Selected</string>
+    <string name="cull_selecting">Selecting…</string>
+    <string name="cull_empty_selected">No selected items match this view.</string>
+    <string name="cull_selected_folder_conflict">The name _selected is already in use by another item.</string>
     <string name="cull_reject">Reject</string>
     <string name="cull_restore">Restore</string>
     <string name="cull_undo">Undo</string>
