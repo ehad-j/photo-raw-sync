@@ -1,5 +1,6 @@
 <resources>
     <dimen name="gallery_column_width">92dp</dimen>
+    <bool name="gallery_wide_thumbnails">false</bool>
     <dimen name="gallery_grid_gutter">16dp</dimen>
 
     <string name="gallery_tab">Gallery</string>

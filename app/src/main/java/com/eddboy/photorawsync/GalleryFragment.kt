@@ -80,7 +80,7 @@ class GalleryFragment : Fragment(R.layout.screen_gallery) {
         val grid = view.requireViewById<RecyclerView>(R.id.gallery_grid)
         val layout = GridLayoutManager(requireContext(), 1)
         val thumbnails = ThumbnailAdapter(
-            scope, galleryImages, startSelection = ::selectRejectedItem
+            scope, galleryImages, GalleryThumbnailSize.forGrid(resources), startSelection = ::selectRejectedItem
         ) { item ->
             when {
                 movingItems || deletingRejected -> Unit
@@ -503,6 +503,7 @@ class GalleryThumbnailView @JvmOverloads constructor(
 private class ThumbnailAdapter(
     private val scope: CoroutineScope,
     private val images: GalleryImages,
+    private val thumbnailSize: GalleryThumbnailSize,
     private val startSelection: (GalleryItem) -> Boolean,
     private val open: (GalleryItem) -> Unit
 ) : ListAdapter<GalleryItem, ThumbnailAdapter.Tile>(ItemDiff) {
@@ -536,7 +537,7 @@ private class ThumbnailAdapter(
         holder.itemView.setOnLongClickListener { startSelection(photo) }
         holder.itemView.isLongClickable = photo.archived
         holder.load = scope.launch {
-            val bitmap = images.thumbnail(photo.primary) ?: return@launch
+            val bitmap = images.thumbnail(photo.primary, thumbnailSize) ?: return@launch
             holder.image.scaleType = ImageView.ScaleType.CENTER_CROP
             holder.image.setImageBitmap(bitmap)
         }
