@@ -7,6 +7,7 @@
     <string name="gallery_filter_all">All</string>
     <string name="gallery_filter_photos">Photos</string>
     <string name="gallery_filter_videos">Videos</string>
+    <string name="gallery_unrated">Unrated</string>
     <string name="gallery_empty_photos">No photos in this folder yet.</string>
     <string name="gallery_empty_videos">No videos in this folder yet.</string>
     <string name="gallery_format_pair">JPEG + RAW</string>

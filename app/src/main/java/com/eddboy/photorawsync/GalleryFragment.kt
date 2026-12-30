@@ -60,6 +60,9 @@ class GalleryFragment : Fragment(R.layout.screen_gallery) {
     private var deleteConfirmation: AlertDialog? = null
     private var selectionBack: OnBackPressedCallback? = null
     private var selection = GallerySelection()
+    private var folderButtons: Map<GalleryFolder, MaterialButton>? = null
+    private var updateRatingButton: (() -> Unit)? = null
+    private var unratedButton: MaterialButton? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -143,8 +146,8 @@ class GalleryFragment : Fragment(R.layout.screen_gallery) {
                 }
             }
         }
-        bindRatingFilter(row, grid)
-        val folderButtons = listOf(GalleryFolder.SELECTED, GalleryFolder.REJECTED).associateWith { folder ->
+        updateRatingButton = bindRatingFilter(row, grid)
+        folderButtons = listOf(GalleryFolder.SELECTED, GalleryFolder.REJECTED).associateWith { folder ->
             (layoutInflater.inflate(R.layout.item_gallery_filter, row, false) as MaterialButton).apply {
                 val selected = folder == GalleryFolder.SELECTED
                 id = if (selected) R.id.gallery_selected_filter else R.id.gallery_rejected_filter
@@ -153,37 +156,60 @@ class GalleryFragment : Fragment(R.layout.screen_gallery) {
                 row.addView(this)
             }
         }
-        folderButtons.forEach { (folder, button) ->
+        folderButtons?.forEach { (folder, button) ->
             button.setOnClickListener {
                 val target = if (selection.folder == folder) GalleryFolder.ACTIVE else folder
                 selection = selection.copy(folder = target)
                 if (!selection.rejectedOnly) resetDeleteSelection()
                 triedEarlierMoves = false
-                folderButtons.forEach { (location, filter) -> filter.isChecked = location == target }
+                syncFilterButtons()
                 renderItems()
                 moveEarlierCulling()
                 grid.scrollToPosition(0)
             }
         }
+        unratedButton = (layoutInflater.inflate(R.layout.item_gallery_filter, row, false) as MaterialButton)
+            .apply {
+                id = R.id.gallery_unrated_filter
+                setText(R.string.gallery_unrated)
+                row.addView(this)
+            }
+        unratedButton?.setOnClickListener {
+            val target = if (selection.rating == RatingFilter.UNRATED) RatingFilter.ALL else RatingFilter.UNRATED
+            selection = selection.copy(rating = target, folder = GalleryFolder.ACTIVE)
+            if (!selection.rejectedOnly) resetDeleteSelection()
+            syncFilterButtons()
+            renderItems()
+            grid.scrollToPosition(0)
+        }
+        syncFilterButtons()
     }
 
-    private fun bindRatingFilter(row: LinearLayout, grid: RecyclerView) {
+    private fun syncFilterButtons() {
+        folderButtons?.forEach { (folder, button) -> button.isChecked = selection.folder == folder }
+        updateRatingButton?.invoke()
+        unratedButton?.isChecked = selection.rating == RatingFilter.UNRATED
+    }
+
+    private fun bindRatingFilter(row: LinearLayout, grid: RecyclerView): () -> Unit {
         val button = layoutInflater.inflate(R.layout.item_gallery_filter, row, false) as MaterialButton
         button.id = R.id.gallery_rating_filter
         button.setIconResource(R.drawable.ic_rating_star)
         button.iconSize = resources.getDimensionPixelSize(R.dimen.rating_filter_icon)
-        fun updateButton() {
-            button.isChecked = selection.rating != RatingFilter.ALL
-            button.text = if (selection.rating == RatingFilter.ALL) {
-                getText(R.string.rating_filter)
-            } else {
+        val updateButton = {
+            val rated = selection.rating != RatingFilter.ALL && selection.rating != RatingFilter.UNRATED
+            button.isChecked = rated
+            button.text = if (rated) {
                 getString(R.string.rating_filter_selected, selection.rating.label(button.context))
+            } else {
+                getText(R.string.rating_filter)
             }
         }
         updateButton()
         button.setOnClickListener {
             val popup = PopupMenu(button.context, button)
-            for (filter in RatingFilter.entries) {
+            // Unrated is its own toggle button now, so it stays out of the popup.
+            for (filter in RatingFilter.entries.filter { it != RatingFilter.UNRATED }) {
                 popup.menu.add(Menu.NONE, filter.ordinal, filter.ordinal, filter.label(button.context))
                     .isChecked = filter == selection.rating
             }
@@ -192,7 +218,7 @@ class GalleryFragment : Fragment(R.layout.screen_gallery) {
                 val filter = RatingFilter.entries[item.itemId]
                 if (filter != selection.rating) {
                     selection = selection.copy(rating = filter)
-                    updateButton()
+                    syncFilterButtons()
                     renderItems()
                     grid.scrollToPosition(0)
                 }
@@ -201,6 +227,7 @@ class GalleryFragment : Fragment(R.layout.screen_gallery) {
             popup.show()
         }
         row.addView(button)
+        return updateButton
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -237,6 +264,9 @@ class GalleryFragment : Fragment(R.layout.screen_gallery) {
         images = null
         listedFolder = null
         loadedItems = null
+        folderButtons = null
+        updateRatingButton = null
+        unratedButton = null
         super.onDestroyView()
     }
 

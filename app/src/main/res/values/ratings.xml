@@ -3,6 +3,7 @@
     <item name="gallery_rating_filter" type="id" />
     <item name="gallery_selected_filter" type="id" />
     <item name="gallery_rejected_filter" type="id" />
+    <item name="gallery_unrated_filter" type="id" />
     <dimen name="rating_filter_icon">18dp</dimen>
     <string name="rating_filter">Rating</string>
     <string name="rating_filter_selected">Rating: %1$s</string>

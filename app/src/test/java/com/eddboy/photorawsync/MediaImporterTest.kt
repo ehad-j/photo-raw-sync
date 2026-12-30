@@ -709,6 +709,11 @@ class MediaImporterTest {
         assertEquals(CullingState(stars = 5, rejected = true), rejected.single().cullingState)
         assertTrue(GallerySelection().applyTo(rejected).isEmpty())
         assertEquals(rejected, GallerySelection(folder = GalleryFolder.REJECTED).applyTo(rejected))
+        // Unreviewed means unrated and not filed into the culling folders.
+        assertTrue(GallerySelection(rating = RatingFilter.UNRATED).applyTo(rejected).isEmpty())
+        assertTrue(GallerySelection(rating = RatingFilter.UNRATED).unreviewedOnly)
+        assertFalse(GallerySelection(rating = RatingFilter.UNRATED, folder = GalleryFolder.REJECTED).unreviewedOnly)
+        assertFalse(GallerySelection().unreviewedOnly)
 
         ratings.toggleRating(destination, GalleryItem(requireNotNull(pair.rawAlternative)), 5).await()
         assertEquals(CullingState(rejected = true), ratings.applyTo(destination, items).single().cullingState)
@@ -717,6 +722,8 @@ class MediaImporterTest {
         val restored = ratings.applyTo(destination, items)
         assertEquals(items, GallerySelection().applyTo(restored))
         assertTrue(GallerySelection(folder = GalleryFolder.REJECTED).applyTo(restored).isEmpty())
+        // Unrated and unfiled again, so it shows up as unreviewed.
+        assertEquals(restored, GallerySelection(rating = RatingFilter.UNRATED).applyTo(restored))
         assertEquals(setOf("photo.jpg", "photo.raf"), phone.list()!!.toSet())
     }
 
