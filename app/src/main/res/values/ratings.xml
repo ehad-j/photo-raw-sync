@@ -16,6 +16,7 @@
     <string name="rating_next_item">Next item</string>
     <string name="cull_select">Select</string>
     <string name="cull_selected">Selected</string>
+    <string name="cull_selected_count">Selected (%1$d)</string>
     <string name="cull_selecting">Selecting…</string>
     <string name="cull_empty_selected">No selected items match this view.</string>
     <string name="cull_selected_folder_conflict">The name _selected is already in use by another item.</string>
@@ -27,6 +28,7 @@
     <string name="cull_rejecting">Rejecting…</string>
     <string name="cull_restoring">Restoring…</string>
     <string name="cull_rejected">Rejected</string>
+    <string name="cull_rejected_count">Rejected (%1$d)</string>
     <string name="cull_empty_rejected">No rejected items match this view.</string>
     <string name="cull_save_failed">Couldn’t save the culling decision. Try again.</string>
     <string name="rating_save_failed">Couldn’t save the rating. Try again.</string>

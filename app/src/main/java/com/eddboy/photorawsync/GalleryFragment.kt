@@ -191,6 +191,20 @@ class GalleryFragment : Fragment(R.layout.screen_gallery) {
         unratedButton?.isChecked = selection.rating == RatingFilter.UNRATED
     }
 
+    private fun syncFolderButtonLabels() {
+        val items = loadedItems
+        folderButtons?.forEach { (folder, button) ->
+            val label = if (folder == GalleryFolder.SELECTED) R.string.cull_selected else R.string.cull_rejected
+            val countLabel =
+                if (folder == GalleryFolder.SELECTED) R.string.cull_selected_count else R.string.cull_rejected_count
+            button.text = if (items == null) {
+                getString(label)
+            } else {
+                getString(countLabel, items.count { it.cullingFolder == folder })
+            }
+        }
+    }
+
     private fun bindRatingFilter(row: LinearLayout, grid: RecyclerView): () -> Unit {
         val button = layoutInflater.inflate(R.layout.item_gallery_filter, row, false) as MaterialButton
         button.id = R.id.gallery_rating_filter
@@ -477,6 +491,7 @@ class GalleryFragment : Fragment(R.layout.screen_gallery) {
     }
 
     private fun renderItems() {
+        syncFolderButtonLabels()
         val visible = loadedItems?.let { selection.applyTo(it) }
         showRejectedActions(visible)
         val items = if (selectingRejected) visible?.filter(GalleryItem::archived) else visible
