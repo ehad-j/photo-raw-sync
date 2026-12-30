@@ -5,7 +5,7 @@
     android:id="@+id/viewer_rating_editor"
     android:layout_width="0dp"
     android:layout_height="wrap_content"
-    android:background="@color/viewer_wide_chrome"
+    android:background="@color/viewer_controls_surface"
     android:orientation="vertical"
     android:visibility="gone"
     tools:ignore="Overdraw">
@@ -65,7 +65,7 @@
 
         <LinearLayout
             android:id="@+id/viewer_stars"
-            android:layout_width="wrap_content"
+            android:layout_width="@dimen/viewer_rating_stars_width"
             android:layout_height="wrap_content"
             android:orientation="horizontal" />
 

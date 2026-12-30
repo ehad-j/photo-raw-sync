@@ -4,11 +4,10 @@
     android:id="@+id/viewer_rating_editor"
     android:layout_width="0dp"
     android:layout_height="wrap_content"
-    android:background="@color/viewer_chrome"
+    android:background="@color/viewer_controls_surface"
     android:gravity="center_horizontal"
     android:orientation="vertical"
-    android:paddingTop="6dp"
-    android:paddingBottom="8dp"
+    android:paddingBottom="4dp"
     android:visibility="gone"
     tools:ignore="Overdraw">
 

@@ -7,14 +7,13 @@ import android.database.sqlite.SQLiteException
 import android.net.Uri
 import android.os.Bundle
 import android.view.View
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
-import androidx.constraintlayout.widget.ConstraintLayout
-import androidx.constraintlayout.widget.ConstraintSet
 import androidx.core.content.IntentCompat
 import androidx.core.net.toUri
 import androidx.core.view.ViewCompat
@@ -22,7 +21,6 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.isVisible
-import androidx.core.view.updateLayoutParams
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -50,6 +48,8 @@ class ImageViewerActivity : AppCompatActivity() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var pager: ViewPager2
     private lateinit var hqButton: MaterialButton
+    private lateinit var formatSelector: MaterialButtonToggleGroup
+    private var compactFormatRow: LinearLayout? = null
     private lateinit var viewerMenu: ViewerMenuView
     private var filmstrip: ViewerFilmstrip? = null
     private var highQualityPosition = RecyclerView.NO_POSITION
@@ -100,16 +100,16 @@ class ImageViewerActivity : AppCompatActivity() {
         hqButton = findViewById(R.id.viewer_hq)
         viewerMenu = findViewById(R.id.viewer_menu)
         filmstrip = findViewById(R.id.viewer_filmstrip)
-        if (filmstrip != null) {
-            findViewById<View>(R.id.viewer_controls).setBackgroundResource(R.color.viewer_wide_chrome)
-            findViewById<View>(R.id.viewer_media).updateLayoutParams<ConstraintLayout.LayoutParams> {
-                topToTop = ConstraintSet.UNSET
-                topToBottom = R.id.viewer_controls
-            }
-            findViewById<View>(R.id.viewer_info).setOnClickListener {
-                viewerMenu.close()
-                currentVersion?.let(::showMediaInfo)
-            }
+        formatSelector = findViewById(R.id.viewer_format)
+        if (filmstrip == null) {
+            val row = findViewById<LinearLayout>(R.id.viewer_compact_format_row)
+            (formatSelector.parent as LinearLayout).removeView(formatSelector)
+            row.addView(formatSelector, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+            compactFormatRow = row
+        }
+        findViewById<View>(R.id.viewer_info).setOnClickListener {
+            viewerMenu.close()
+            currentVersion?.let(::showMediaInfo)
         }
         val dismissMenuOnBack = object : OnBackPressedCallback(false) {
             override fun handleOnBackPressed() = viewerMenu.close()
@@ -206,9 +206,8 @@ class ImageViewerActivity : AppCompatActivity() {
             hqButton.setOnClickListener {
                 setHighQualityPosition(if (hqButton.isChecked) pager.currentItem else RecyclerView.NO_POSITION)
             }
-            val format = findViewById<MaterialButtonToggleGroup>(R.id.viewer_format)
-            format.check(if (preferRaw) R.id.viewer_raw else R.id.viewer_jpeg)
-            format.addOnButtonCheckedListener { _, buttonId, checked ->
+            formatSelector.check(if (preferRaw) R.id.viewer_raw else R.id.viewer_jpeg)
+            formatSelector.addOnButtonCheckedListener { _, buttonId, checked ->
                 if (checked) {
                     preferRaw = buttonId == R.id.viewer_raw
                     // Reuse existing pages when the JPEG/RAW choice changes.
@@ -256,30 +255,18 @@ class ImageViewerActivity : AppCompatActivity() {
             infoSheet?.dismiss()
             developmentSheet?.dismiss()
         }
-        val isVideo = item.primary.isVideo
-        if (filmstrip == null && isVideo != (currentItem?.primary?.isVideo == true)) {
-            findViewById<View>(R.id.viewer_media).updateLayoutParams<ConstraintLayout.LayoutParams> {
-                topToTop = if (isVideo) ConstraintSet.UNSET else ConstraintSet.PARENT_ID
-                topToBottom = if (isVideo) R.id.viewer_controls else ConstraintSet.UNSET
-            }
-            findViewById<View>(R.id.viewer_controls).setBackgroundResource(
-                if (isVideo) R.color.viewer_chrome else R.color.viewer_photo_toolbar
-            )
-        }
         currentMedia = version.uri
         currentVersion = version
         currentItem = item
-        filmstrip?.let { strip ->
-            findViewById<TextView>(R.id.viewer_file_name).text = version.name
-            findViewById<TextView>(R.id.viewer_position).text =
-                getString(R.string.viewer_page_position, position + 1, items.size)
-            findViewById<View>(R.id.viewer_file_identity).isVisible = true
-            findViewById<View>(R.id.viewer_toolbar_spacer).isVisible = false
-            strip.showPage(position)
-        }
+        findViewById<TextView>(R.id.viewer_file_name).text = version.name
+        findViewById<TextView>(R.id.viewer_position).text =
+            getString(R.string.viewer_page_position, position + 1, items.size)
+        val paired = item.rawAlternative != null
+        formatSelector.isVisible = paired
+        compactFormatRow?.isVisible = paired
+        hqButton.isVisible = !item.primary.isVideo
+        filmstrip?.showPage(position)
         showRatingControls()
-        hqButton.isVisible = !isVideo
-        findViewById<View>(R.id.viewer_format).isVisible = item.rawAlternative != null
     }
 
     private fun bindRatingEditor(folder: Uri, ratings: GalleryRatings) {
@@ -420,11 +407,11 @@ class ImageViewerActivity : AppCompatActivity() {
         findViewById<View>(R.id.viewer_filmstrip_navigation)?.isVisible = showFilmstrip
         findViewById<View>(R.id.viewer_review_actions)?.isVisible = showRating
         findViewById<View>(R.id.viewer_rating_editor).isVisible = showRating || showFilmstrip
+        findViewById<View>(R.id.viewer_info).apply {
+            isVisible = item != null
+            isEnabled = !changing
+        }
         if (strip != null) {
-            findViewById<View>(R.id.viewer_info).apply {
-                isVisible = item != null
-                isEnabled = !changing
-            }
             findViewById<MaterialButton>(R.id.viewer_filmstrip_toggle).apply {
                 isVisible = canBrowse
                 isChecked = filmstripExpanded
@@ -447,9 +434,7 @@ class ImageViewerActivity : AppCompatActivity() {
         }
         findViewById<MaterialButton>(R.id.viewer_reject).apply {
             isVisible = !state.selected
-            if (strip != null) {
-                setIconResource(if (state.rejected) R.drawable.ic_viewer_restore else R.drawable.ic_rejected)
-            }
+            setIconResource(if (state.rejected) R.drawable.ic_viewer_restore else R.drawable.ic_rejected)
             setText(when {
                 movingTo == GalleryFolder.ACTIVE -> R.string.cull_restoring
                 movingTo == GalleryFolder.REJECTED -> R.string.cull_rejecting
@@ -461,9 +446,7 @@ class ImageViewerActivity : AppCompatActivity() {
         }
         findViewById<MaterialButton>(R.id.viewer_select).apply {
             isVisible = !state.rejected && (state.selected || item?.primary?.isVideo == false)
-            if (strip != null) {
-                setIconResource(if (state.selected) R.drawable.ic_viewer_restore else R.drawable.ic_viewer_select)
-            }
+            setIconResource(if (state.selected) R.drawable.ic_viewer_restore else R.drawable.ic_viewer_select)
             setText(when {
                 movingTo == GalleryFolder.ACTIVE -> R.string.cull_restoring
                 movingTo == GalleryFolder.SELECTED -> R.string.cull_selecting
@@ -523,11 +506,6 @@ class ImageViewerActivity : AppCompatActivity() {
         val raf = currentRaf()
         val options = buildList {
             add(rating)
-            if (filmstrip == null) {
-                add(ViewerMenuView.Option(R.string.viewer_view_info, R.drawable.ic_view_info) {
-                    showMediaInfo(media)
-                })
-            }
             if (raf != null) add(ViewerMenuView.Option(R.string.fuji_develop, R.drawable.ic_brand) {
                 openDevelopmentSheet(folder, raf)
             })
@@ -577,7 +555,7 @@ class ImageViewerActivity : AppCompatActivity() {
             pager.adapter?.notifyItemChanged(position, Unit)
             filmstrip?.adapter?.notifyItemChanged(position)
             if (position == pager.currentItem) {
-                findViewById<MaterialButtonToggleGroup>(R.id.viewer_format).check(R.id.viewer_jpeg)
+                formatSelector.check(R.id.viewer_jpeg)
                 showItem(items, position)
             }
         }
