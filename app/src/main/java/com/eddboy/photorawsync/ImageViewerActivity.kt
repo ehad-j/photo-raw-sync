@@ -7,7 +7,6 @@ import android.database.sqlite.SQLiteException
 import android.net.Uri
 import android.os.Bundle
 import android.view.View
-import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -21,6 +20,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.isVisible
+import androidx.core.view.updatePaddingRelative
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -49,7 +49,6 @@ class ImageViewerActivity : AppCompatActivity() {
     private lateinit var pager: ViewPager2
     private lateinit var hqButton: MaterialButton
     private lateinit var formatSelector: MaterialButtonToggleGroup
-    private var compactFormatRow: LinearLayout? = null
     private lateinit var viewerMenu: ViewerMenuView
     private var filmstrip: ViewerFilmstrip? = null
     private var highQualityPosition = RecyclerView.NO_POSITION
@@ -102,10 +101,11 @@ class ImageViewerActivity : AppCompatActivity() {
         filmstrip = findViewById(R.id.viewer_filmstrip)
         formatSelector = findViewById(R.id.viewer_format)
         if (filmstrip == null) {
-            val row = findViewById<LinearLayout>(R.id.viewer_compact_format_row)
-            (formatSelector.parent as LinearLayout).removeView(formatSelector)
-            row.addView(formatSelector, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
-            compactFormatRow = row
+            val inset = resources.getDimensionPixelSize(R.dimen.viewer_compact_toolbar_inset)
+            findViewById<View>(R.id.viewer_controls).updatePaddingRelative(start = inset, end = inset)
+        } else {
+            findViewById<View>(R.id.viewer_file_identity).isVisible = true
+            findViewById<View>(R.id.viewer_toolbar_spacer).isVisible = false
         }
         findViewById<View>(R.id.viewer_info).setOnClickListener {
             viewerMenu.close()
@@ -258,12 +258,12 @@ class ImageViewerActivity : AppCompatActivity() {
         currentMedia = version.uri
         currentVersion = version
         currentItem = item
-        findViewById<TextView>(R.id.viewer_file_name).text = version.name
-        findViewById<TextView>(R.id.viewer_position).text =
-            getString(R.string.viewer_page_position, position + 1, items.size)
-        val paired = item.rawAlternative != null
-        formatSelector.isVisible = paired
-        compactFormatRow?.isVisible = paired
+        if (filmstrip != null) {
+            findViewById<TextView>(R.id.viewer_file_name).text = version.name
+            findViewById<TextView>(R.id.viewer_position).text =
+                getString(R.string.viewer_page_position, position + 1, items.size)
+        }
+        formatSelector.isVisible = item.rawAlternative != null
         hqButton.isVisible = !item.primary.isVideo
         filmstrip?.showPage(position)
         showRatingControls()

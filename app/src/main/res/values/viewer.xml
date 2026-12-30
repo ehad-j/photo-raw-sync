@@ -10,6 +10,7 @@
     <dimen name="viewer_menu_icon">24dp</dimen>
 
     <dimen name="viewer_toolbar_height">56dp</dimen>
+    <dimen name="viewer_compact_toolbar_inset">4dp</dimen>
     <dimen name="viewer_rating_stars_width">240dp</dimen>
     <dimen name="viewer_thumbnail_edge">56dp</dimen>
     <dimen name="viewer_thumbnail_gutter">3dp</dimen>

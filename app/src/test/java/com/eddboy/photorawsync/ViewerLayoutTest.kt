@@ -5,7 +5,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.TextView
 import androidx.appcompat.view.ContextThemeWrapper
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.button.MaterialButton
@@ -72,33 +71,32 @@ class ViewerLayoutTest {
 
     @Test
     @Config(qualifiers = "sw320dp-w320dp-h700dp")
-    fun narrowCompactViewerFitsThePairedToolbarAndReviewControls() {
+    fun narrowCompactViewerKeepsThePairedControlsOnOneRow() {
         val controller = Robolectric.buildActivity(ImageViewerActivity::class.java).create()
         try {
             val viewer = controller.get().requireViewById<View>(R.id.viewer_root)
-            val toolbar = viewer.requireViewById<View>(R.id.viewer_controls)
-            val formatRow = viewer.requireViewById<LinearLayout>(R.id.viewer_compact_format_row)
+            val toolbar = viewer.requireViewById<LinearLayout>(R.id.viewer_controls)
             val format = viewer.requireViewById<View>(R.id.viewer_format)
-            val fileName = viewer.requireViewById<TextView>(R.id.viewer_file_name)
+            val back = viewer.requireViewById<View>(R.id.viewer_back)
+            val hq = viewer.requireViewById<View>(R.id.viewer_hq)
             val info = viewer.requireViewById<View>(R.id.viewer_info)
+            val more = viewer.requireViewById<View>(R.id.viewer_more)
             val navigation = viewer.requireViewById<View>(R.id.viewer_rating_navigation)
             val previous = viewer.requireViewById<View>(R.id.viewer_rating_previous)
             val next = viewer.requireViewById<View>(R.id.viewer_rating_next)
             val stars = viewer.requireViewById<LinearLayout>(R.id.viewer_stars)
-            assertSame(formatRow, format.parent)
-            assertEquals(View.GONE, formatRow.visibility)
+            assertSame(toolbar, format.parent)
+            assertEquals(View.GONE, viewer.requireViewById<View>(R.id.viewer_file_identity).visibility)
 
-            fileName.text = "DSCF0123.RAF"
-            viewer.requireViewById<TextView>(R.id.viewer_position).text = "3 of 12"
             info.visibility = View.VISIBLE
             format.visibility = View.VISIBLE
-            formatRow.visibility = View.VISIBLE
             viewer.requireViewById<View>(R.id.viewer_rating_editor).visibility = View.VISIBLE
             repeat(5) { LayoutInflater.from(stars.context).inflate(R.layout.item_rating_star, stars, true) }
             layoutViewer(viewer)
 
-            assertTrue(fileName.width > 0 && info.width > 0)
-            assertTrue(formatRow.top > 0 && format.height > 0)
+            assertTrue(format.width > 0 && info.width > 0)
+            assertTrue(back.right <= format.left && format.right <= hq.left)
+            assertTrue(hq.right <= info.left && info.right <= more.left && more.right <= toolbar.width)
             assertTrue(viewer.requireViewById<View>(R.id.viewer_media).top >= toolbar.bottom)
             assertTrue(stars.childCount == 5 && stars.width > 0)
             assertTrue(previous.left >= 0 && next.right <= navigation.width)
@@ -113,7 +111,7 @@ class ViewerLayoutTest {
         val viewer = inflateViewer()
         assertNull(viewer.findViewById<View>(R.id.viewer_filmstrip))
         assertEquals(View.GONE, viewer.requireViewById<View>(R.id.viewer_filmstrip_toggle).visibility)
-        assertEquals(View.VISIBLE, viewer.requireViewById<View>(R.id.viewer_file_identity).visibility)
+        assertEquals(View.GONE, viewer.requireViewById<View>(R.id.viewer_file_identity).visibility)
         assertNotNull(viewer.findViewById<View>(R.id.viewer_info))
         assertNotNull(viewer.findViewById<View>(R.id.viewer_stars))
         assertNotNull(viewer.requireViewById<MaterialButton>(R.id.viewer_reject).icon)
