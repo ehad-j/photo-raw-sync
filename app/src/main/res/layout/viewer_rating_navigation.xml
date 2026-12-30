@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/viewer_rating_navigation"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:gravity="center_vertical"
+    android:orientation="horizontal">
+
+    <androidx.appcompat.widget.AppCompatImageButton
+        android:id="@+id/viewer_rating_previous"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
+        android:background="?attr/selectableItemBackgroundBorderless"
+        android:contentDescription="@string/rating_previous_item"
+        android:scaleType="center"
+        app:srcCompat="@drawable/ic_back"
+        app:tint="@color/viewer_icon" />
+
+    <LinearLayout
+        android:id="@+id/viewer_stars"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal" />
+
+    <androidx.appcompat.widget.AppCompatImageButton
+        android:id="@+id/viewer_rating_next"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
+        android:background="?attr/selectableItemBackgroundBorderless"
+        android:contentDescription="@string/rating_next_item"
+        android:scaleType="center"
+        app:srcCompat="@drawable/ic_forward"
+        app:tint="@color/viewer_icon" />
+</LinearLayout>

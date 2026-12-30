@@ -133,6 +133,25 @@
             app:backgroundTint="@color/viewer_hq_background"
             app:strokeWidth="0dp" />
 
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/viewer_filmstrip_toggle"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="48dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="4dp"
+            android:checkable="true"
+            android:contentDescription="@string/viewer_show_filmstrip"
+            android:minWidth="0dp"
+            android:paddingHorizontal="0dp"
+            android:saveEnabled="false"
+            android:visibility="gone"
+            app:backgroundTint="@color/viewer_hq_background"
+            app:icon="@drawable/ic_filmstrip"
+            app:iconGravity="textStart"
+            app:iconPadding="0dp"
+            app:iconTint="@color/viewer_hq_text"
+            app:strokeWidth="0dp" />
+
         <androidx.appcompat.widget.AppCompatImageButton
             android:id="@+id/viewer_more"
             style="@style/Widget.PhotoRawSync.IconButton"
@@ -176,73 +195,11 @@
         </com.google.android.material.card.MaterialCardView>
     </com.eddboy.photorawsync.ViewerMenuView>
 
-    <LinearLayout
-        android:id="@id/viewer_rating_editor"
+    <include
+        layout="@layout/viewer_review_controls"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:background="@color/viewer_chrome"
-        android:gravity="center_horizontal"
-        android:orientation="vertical"
-        android:paddingTop="6dp"
-        android:paddingBottom="8dp"
-        android:visibility="gone"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintStart_toStartOf="parent">
-
-        <LinearLayout
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:gravity="center_vertical"
-            android:orientation="horizontal">
-
-            <androidx.appcompat.widget.AppCompatImageButton
-                android:id="@+id/viewer_rating_previous"
-                android:layout_width="48dp"
-                android:layout_height="48dp"
-                android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="@string/rating_previous_item"
-                android:scaleType="center"
-                app:srcCompat="@drawable/ic_back"
-                app:tint="@color/viewer_icon" />
-
-            <LinearLayout
-                android:id="@+id/viewer_stars"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:orientation="horizontal" />
-
-            <androidx.appcompat.widget.AppCompatImageButton
-                android:id="@+id/viewer_rating_next"
-                android:layout_width="48dp"
-                android:layout_height="48dp"
-                android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="@string/rating_next_item"
-                android:scaleType="center"
-                app:srcCompat="@drawable/ic_forward"
-                app:tint="@color/viewer_icon" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:gravity="center"
-            android:orientation="horizontal">
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/viewer_reject"
-                style="@style/Widget.PhotoRawSync.Button.Tonal"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/cull_reject" />
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/viewer_select"
-                style="@style/Widget.PhotoRawSync.Button.Tonal"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="8dp"
-                android:text="@string/cull_select" />
-        </LinearLayout>
-    </LinearLayout>
+        app:layout_constraintStart_toStartOf="parent" />
 </androidx.constraintlayout.widget.ConstraintLayout>

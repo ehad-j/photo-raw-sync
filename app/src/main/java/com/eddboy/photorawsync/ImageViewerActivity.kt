@@ -51,11 +51,19 @@ class ImageViewerActivity : AppCompatActivity() {
     private lateinit var pager: ViewPager2
     private lateinit var hqButton: MaterialButton
     private lateinit var viewerMenu: ViewerMenuView
+    private var filmstrip: ViewerFilmstrip? = null
     private var highQualityPosition = RecyclerView.NO_POSITION
     private var currentMedia: Uri? = null
     private var currentVersion: MediaDocument? = null
     private var currentItem: GalleryItem? = null
     private var ratingEditorOpen = false
+    private var wideRatingEditorOpen = true
+    private var filmstripExpanded = true
+    private var ratingControlsOpen: Boolean
+        get() = if (filmstrip == null) ratingEditorOpen else wideRatingEditorOpen
+        set(open) {
+            if (filmstrip == null) ratingEditorOpen = open else wideRatingEditorOpen = open
+        }
     private var displayedCulling = emptyMap<Uri, CullingState>()
     private var ratingStars = emptyList<ImageButton>()
     private var cullingNotice: Snackbar? = null
@@ -91,6 +99,7 @@ class ImageViewerActivity : AppCompatActivity() {
         pager = findViewById(R.id.viewer_pager)
         hqButton = findViewById(R.id.viewer_hq)
         viewerMenu = findViewById(R.id.viewer_menu)
+        filmstrip = findViewById(R.id.viewer_filmstrip)
         val dismissMenuOnBack = object : OnBackPressedCallback(false) {
             override fun handleOnBackPressed() = viewerMenu.close()
         }
@@ -113,6 +122,13 @@ class ImageViewerActivity : AppCompatActivity() {
         findViewById<View>(R.id.viewer_more).setOnClickListener { toggleMenu(folder) }
         ratingEditorOpen = savedInstanceState?.getBoolean(RATING_EDITOR_OPEN)
             ?: (gallerySelection.folder != GalleryFolder.ACTIVE)
+        wideRatingEditorOpen = savedInstanceState?.getBoolean(WIDE_RATING_EDITOR_OPEN, true) ?: true
+        filmstripExpanded = savedInstanceState?.getBoolean(FILMSTRIP_EXPANDED, true) ?: true
+        findViewById<View>(R.id.viewer_filmstrip_toggle).setOnClickListener {
+            filmstripExpanded = !filmstripExpanded
+            viewerMenu.close()
+            showRatingControls()
+        }
         showControls(savedInstanceState?.getBoolean(CONTROLS_VISIBLE, true) ?: true)
         preferRaw = savedInstanceState?.getBoolean(PREFER_RAW) ?: false
         val images = GalleryImages(applicationContext)
@@ -172,6 +188,9 @@ class ImageViewerActivity : AppCompatActivity() {
             )
             pager.adapter = adapter
             pager.setCurrentItem(index, false)
+            if (items.size > 1) {
+                filmstrip?.bind(items, images, scope) { position -> pager.setCurrentItem(position, false) }
+            }
             adapter.setPlaybackEnabled(lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
             hqButton.setOnClickListener {
                 setHighQualityPosition(if (hqButton.isChecked) pager.currentItem else RecyclerView.NO_POSITION)
@@ -240,6 +259,7 @@ class ImageViewerActivity : AppCompatActivity() {
         currentVersion = version
         currentItem = item
         showRatingControls()
+        filmstrip?.showPage(position)
         hqButton.isVisible = !isVideo
         findViewById<View>(R.id.viewer_format).isVisible = item.rawAlternative != null
     }
@@ -324,6 +344,7 @@ class ImageViewerActivity : AppCompatActivity() {
                 val wasCurrent = pager.currentItem == position
                 if (position >= 0) {
                     pager.adapter?.notifyItemChanged(position, Unit)
+                    filmstrip?.adapter?.notifyItemChanged(position)
                     if (wasCurrent) showItem(items, position)
                 }
                 cullingNotice?.dismiss()
@@ -374,7 +395,24 @@ class ImageViewerActivity : AppCompatActivity() {
         val changing = item?.let(viewerSession::isChanging) == true
         val movingTo = item?.let(viewerSession::movingTo)
         val edit = item != null && controlsVisible && !viewerMenu.isShowing()
-        findViewById<View>(R.id.viewer_rating_editor).isVisible = edit && ratingEditorOpen
+        val showRating = edit && ratingControlsOpen
+        val strip = filmstrip
+        val canBrowse = (strip?.adapter?.itemCount ?: 0) > 1
+        val showFilmstrip = edit && canBrowse && filmstripExpanded
+        strip?.isVisible = showFilmstrip
+        findViewById<View>(R.id.viewer_review_actions)?.isVisible = showRating
+        findViewById<View>(R.id.viewer_rating_editor).isVisible = showRating || showFilmstrip
+        if (strip != null) {
+            findViewById<MaterialButton>(R.id.viewer_filmstrip_toggle).apply {
+                isVisible = canBrowse
+                isChecked = filmstripExpanded
+                val label = getText(
+                    if (filmstripExpanded) R.string.viewer_hide_filmstrip else R.string.viewer_show_filmstrip
+                )
+                contentDescription = label
+                tooltipText = label
+            }
+        }
         ratingStars.forEachIndexed { index, button ->
             val rating = index + 1
             button.setImageResource(
@@ -445,10 +483,10 @@ class ImageViewerActivity : AppCompatActivity() {
         if (currentItem?.let(viewerSession::isChanging) == true) return
         val media = currentVersion ?: return
         val rating = ViewerMenuView.Option(
-            if (ratingEditorOpen) R.string.rating_hide_editor else R.string.rating_show_editor,
-            if (ratingEditorOpen) R.drawable.ic_rating_star_filled else R.drawable.ic_rating_star
+            if (ratingControlsOpen) R.string.rating_hide_editor else R.string.rating_show_editor,
+            if (ratingControlsOpen) R.drawable.ic_rating_star_filled else R.drawable.ic_rating_star
         ) {
-            ratingEditorOpen = !ratingEditorOpen
+            ratingControlsOpen = !ratingControlsOpen
             showRatingControls()
         }
         val handoffs = ViewerAction.enabledFor(media).map { action ->
@@ -508,6 +546,7 @@ class ImageViewerActivity : AppCompatActivity() {
         if (position >= 0) {
             displayedCulling = displayedCulling - item.primary.uri + (updated.primary.uri to updated.cullingState)
             pager.adapter?.notifyItemChanged(position, Unit)
+            filmstrip?.adapter?.notifyItemChanged(position)
             if (position == pager.currentItem) {
                 findViewById<MaterialButtonToggleGroup>(R.id.viewer_format).check(R.id.viewer_jpeg)
                 showItem(items, position)
@@ -585,6 +624,8 @@ class ImageViewerActivity : AppCompatActivity() {
         outState.putBoolean(CONTROLS_VISIBLE, controlsVisible)
         outState.putBoolean(PREFER_RAW, preferRaw)
         outState.putBoolean(RATING_EDITOR_OPEN, ratingEditorOpen)
+        outState.putBoolean(WIDE_RATING_EDITOR_OPEN, wideRatingEditorOpen)
+        outState.putBoolean(FILMSTRIP_EXPANDED, filmstripExpanded)
         outState.putBoolean(INFO_OPEN, infoSheet?.isShowing == true)
         outState.putBoolean(FUJI_EDITOR_OPEN, developmentSheet != null)
         outState.putString(FUJI_EDITOR_SELECTION, developmentSheet?.selectionKey)
@@ -601,6 +642,7 @@ class ImageViewerActivity : AppCompatActivity() {
         developmentSheet?.dismiss()
         pageChanges?.let(pager::unregisterOnPageChangeCallback)
         pager.adapter = null
+        filmstrip?.adapter = null
         cullingNotice?.dismiss()
         scope.cancel()
         super.onDestroy()
@@ -613,6 +655,8 @@ class ImageViewerActivity : AppCompatActivity() {
         private const val REJECTED_ONLY = "rejected_only"
         private const val CULLING_FOLDER = "culling_folder"
         private const val RATING_EDITOR_OPEN = "rating_editor_open"
+        private const val WIDE_RATING_EDITOR_OPEN = "wide_rating_editor_open"
+        private const val FILMSTRIP_EXPANDED = "filmstrip_expanded"
         private const val INFO_OPEN = "media_info_open"
         private const val FUJI_EDITOR_OPEN = "fuji_editor_open"
         private const val FUJI_EDITOR_SELECTION = "fuji_editor_selection"

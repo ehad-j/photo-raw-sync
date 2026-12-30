@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/viewer_rating_editor"
+    android:layout_width="0dp"
+    android:layout_height="wrap_content"
+    android:background="@color/viewer_chrome"
+    android:orientation="vertical"
+    android:visibility="gone"
+    tools:ignore="Overdraw">
+
+    <com.eddboy.photorawsync.ViewerFilmstrip
+        android:id="@+id/viewer_filmstrip"
+        android:layout_width="wrap_content"
+        android:layout_height="72dp"
+        android:layout_gravity="center_horizontal"
+        android:clipToPadding="false"
+        android:paddingHorizontal="12dp"
+        android:saveEnabled="false"
+        android:visibility="gone"
+        tools:ignore="InconsistentLayout" />
+
+    <androidx.constraintlayout.widget.ConstraintLayout
+        android:id="@+id/viewer_review_actions"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingHorizontal="12dp"
+        android:paddingBottom="4dp"
+        tools:ignore="InconsistentLayout">
+
+        <include layout="@layout/viewer_rating_navigation" />
+
+        <include layout="@layout/viewer_culling_actions" />
+
+        <androidx.constraintlayout.helper.widget.Flow
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:importantForAccessibility="no"
+            app:constraint_referenced_ids="viewer_rating_navigation,viewer_culling_actions"
+            app:flow_horizontalGap="16dp"
+            app:flow_horizontalStyle="packed"
+            app:flow_wrapMode="chain"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toTopOf="parent" />
+    </androidx.constraintlayout.widget.ConstraintLayout>
+</LinearLayout>

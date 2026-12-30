@@ -9,6 +9,10 @@
     <dimen name="viewer_menu_row_indent">12dp</dimen>
     <dimen name="viewer_menu_icon">24dp</dimen>
 
+    <string name="viewer_show_filmstrip">Show filmstrip</string>
+    <string name="viewer_hide_filmstrip">Hide filmstrip</string>
+    <string name="viewer_filmstrip_video">Video, %1$s</string>
+
     <style name="Widget.PhotoRawSync.ViewerMenu" parent="">
         <item name="cardBackgroundColor">@color/sync_panel</item>
         <item name="cardCornerRadius">22dp</item>
