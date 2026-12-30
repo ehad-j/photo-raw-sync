@@ -289,10 +289,16 @@ class ImageViewerActivity : AppCompatActivity() {
         val currentFolder = cullingState(item).folder
         if (currentFolder != GalleryFolder.ACTIVE && currentFolder != destination) return
         val target = if (currentFolder == destination) GalleryFolder.ACTIVE else destination
-        changeCullingFolder(folder, ratings, item, target)
+        changeCullingFolder(folder, ratings, item, target, continueReview = true)
     }
 
-    private fun changeCullingFolder(folder: Uri, ratings: GalleryRatings, item: GalleryItem, target: GalleryFolder) {
+    private fun changeCullingFolder(
+        folder: Uri,
+        ratings: GalleryRatings,
+        item: GalleryItem,
+        target: GalleryFolder,
+        continueReview: Boolean = false
+    ) {
         val decision = cullingState(item)
         val mover = GalleryMoves(applicationContext)
         val save = viewerSession.change(item, target) {
@@ -304,8 +310,8 @@ class ImageViewerActivity : AppCompatActivity() {
             }
         } ?: return
         viewerMenu.close()
-        if (target != GalleryFolder.ACTIVE && currentItem?.primary?.uri == item.primary.uri) {
-            advancePastFiledItems()
+        if (continueReview && currentItem?.primary?.uri == item.primary.uri) {
+            advanceToReviewPage()
         }
         showRatingControls()
 
@@ -333,8 +339,8 @@ class ImageViewerActivity : AppCompatActivity() {
                             if (editor.isVisible) setAnchorView(editor)
                             show()
                         }
-                } else if (gallerySelection.folder != GalleryFolder.ACTIVE) {
-                    finish()
+                } else if (continueReview && wasCurrent && gallerySelection.folder != GalleryFolder.ACTIVE) {
+                    if (!advanceToReviewPage()) finish()
                 }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
@@ -350,13 +356,12 @@ class ImageViewerActivity : AppCompatActivity() {
         }
     }
 
-    private fun advancePastFiledItems() {
-        val items = viewerSession.items.orEmpty()
-        val next = (pager.currentItem + 1 until items.size).firstOrNull { position ->
-            val item = items[position]
-            cullingState(item).folder == GalleryFolder.ACTIVE && viewerSession.movingTo(item) == null
-        }
-        if (next != null) pager.setCurrentItem(next, false)
+    private fun advanceToReviewPage(): Boolean {
+        val next = viewerSession.nextReviewPosition(pager.currentItem, gallerySelection.folder) { item ->
+            cullingState(item).folder
+        } ?: return false
+        pager.setCurrentItem(next, false)
+        return true
     }
 
     private fun cullingState(item: GalleryItem): CullingState =
@@ -640,6 +645,19 @@ internal class ViewerSession : ViewModel() {
     fun isChanging(item: GalleryItem): Boolean = item.primary.uri in changes
 
     fun movingTo(item: GalleryItem): GalleryFolder? = changes[item.primary.uri]?.target
+
+    fun nextReviewPosition(
+        position: Int,
+        folder: GalleryFolder,
+        folderOf: (GalleryItem) -> GalleryFolder
+    ): Int? {
+        val pages = items ?: return null
+        fun available(index: Int): Boolean = movingTo(pages[index]) == null && folderOf(pages[index]) == folder
+
+        val next = (position + 1 until pages.size).firstOrNull(::available)
+        if (next != null || folder == GalleryFolder.ACTIVE) return next
+        return (position - 1 downTo 0).firstOrNull(::available)
+    }
 
     fun change(
         item: GalleryItem,

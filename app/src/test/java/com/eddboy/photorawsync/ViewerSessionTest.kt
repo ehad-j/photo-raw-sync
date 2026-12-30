@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModelStore
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -38,5 +39,52 @@ class ViewerSessionTest {
 
         assertFalse(move.isCancelled)
         assertEquals(listOf(moved), viewer.items)
+    }
+
+    @Test
+    fun reviewSkipsRestoredPhotosAndRestoresStillInProgress() {
+        for (folder in listOf(GalleryFolder.SELECTED, GalleryFolder.REJECTED)) {
+            val viewer = ViewerSession()
+            val current = photo("current", folder)
+            val restored = photo("restored", GalleryFolder.ACTIVE)
+            val pending = photo("pending", folder)
+            val next = photo("next", folder)
+            viewer.items = mutableListOf(current, restored, pending, next)
+            val releaseRestore = CompletableDeferred<Unit>()
+            val restore = requireNotNull(viewer.change(pending, GalleryFolder.ACTIVE) {
+                releaseRestore.await()
+                photo("pending", GalleryFolder.ACTIVE)
+            })
+
+            assertFalse(restore.isCompleted)
+            assertEquals(3, viewer.nextReviewPosition(0, folder, GalleryItem::cullingFolder))
+
+            releaseRestore.complete(Unit)
+            shadowOf(Looper.getMainLooper()).idle()
+
+            assertEquals(3, viewer.nextReviewPosition(0, folder, GalleryItem::cullingFolder))
+        }
+    }
+
+    @Test
+    fun reviewFindsAnEarlierFiledPhotoOrStopsWhenNoneRemain() {
+        val viewer = ViewerSession()
+        val folder = GalleryFolder.REJECTED
+        val earlier = photo("earlier", folder)
+        val restored = photo("restored", GalleryFolder.ACTIVE)
+        val current = photo("current", folder)
+        viewer.items = mutableListOf(earlier, restored, current)
+        assertEquals(0, viewer.nextReviewPosition(2, folder, GalleryItem::cullingFolder))
+
+        viewer.items = mutableListOf(photo("earlier", GalleryFolder.ACTIVE), restored, current)
+        assertNull(viewer.nextReviewPosition(2, folder, GalleryItem::cullingFolder))
+        assertNull(viewer.nextReviewPosition(1, GalleryFolder.ACTIVE, GalleryItem::cullingFolder))
+    }
+
+    private fun photo(name: String, folder: GalleryFolder): GalleryItem {
+        val file = MediaDocument(
+            Uri.parse("content://photos/$name.jpg"), "$name.jpg", "image/jpeg", 10, galleryFolder = folder
+        )
+        return GalleryItem(file).withCulling(CullingState().inFolder(folder))
     }
 }
