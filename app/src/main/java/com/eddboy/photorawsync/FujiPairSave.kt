@@ -195,9 +195,15 @@ internal class FujiPairSave(private val context: Context) {
             file to member
         }
         ImportHistory(context).use { history ->
+            val destination = folder.toString()
             for ((file, member) in updated) {
+                if (file.size == member.editedSize) {
+                    history.rememberFingerprint(destination, file, member.editedDigest)
+                } else {
+                    history.forgetFingerprint(destination, file)
+                }
                 val original = member.originalDigest ?: continue
-                history.rememberReplacement(folder.toString(), file.name, original, member.editedDigest, member.editedSize)
+                history.rememberReplacement(destination, file.name, original, member.editedDigest, member.editedSize)
             }
         }
         GalleryRatings.get(context).replaceDocuments(

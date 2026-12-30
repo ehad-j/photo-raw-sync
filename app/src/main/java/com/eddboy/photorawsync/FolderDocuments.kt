@@ -23,11 +23,14 @@ internal class FolderDocuments(private val resolver: ContentResolver) {
         } ?: throw IOException("Could not read the folder")
     }
 
-    fun document(tree: Uri, uri: Uri): MediaDocument {
+    fun document(tree: Uri, uri: Uri): MediaDocument =
+        documentOrNull(tree, uri) ?: throw IOException("Could not read the document")
+
+    fun documentOrNull(tree: Uri, uri: Uri): MediaDocument? {
         val scoped = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getDocumentId(uri))
         return resolver.query(scoped, PROJECTION, null, null)?.use { cursor ->
             if (cursor.moveToFirst()) cursor.mediaDocument(tree) else null
-        } ?: throw IOException("Could not read the document")
+        }
     }
 
     private fun Cursor.mediaDocument(tree: Uri): MediaDocument {

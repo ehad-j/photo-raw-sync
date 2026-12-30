@@ -39,7 +39,8 @@ class MediaImporterTest {
         val phone = files.newFolder("phone")
         card.resolve("photo.JPG").writeBytes(ByteArray(1024 * 1024))
         card.resolve("clip.MP4").writeBytes(ByteArray(3 * 1024 * 1024))
-        registerTestDocuments(context)
+        val sourceReads = mutableListOf<String>()
+        registerTestDocuments(context, onRead = { if (it.startsWith("card/")) sourceReads.add(it) })
         val source = DocumentsContract.buildTreeDocumentUri(AUTHORITY, "card")
         val destination = DocumentsContract.buildTreeDocumentUri(AUTHORITY, "phone")
         val importer = MediaImporter(context)
@@ -56,6 +57,7 @@ class MediaImporterTest {
         assertTrue(videoProgress.last().percent - videoProgress.first().percent in 74..75)
         assertEquals(3L * 1024 * 1024, phone.resolve("clip.MP4").length())
         assertEquals(2, result.copied)
+        assertEquals(listOf("card/clip.MP4", "card/photo.JPG"), sourceReads.sorted())
         assertEquals(100, result.percent)
         assertFalse(result.copying)
 
@@ -159,32 +161,103 @@ class MediaImporterTest {
     }
 
     @Test
-    fun syncChecksExistingPhoneCopiesAndKeepsDifferentFilesWithMatchingSizes() = runBlocking {
+    fun syncCachesExistingPhoneCopiesAndKeepsDifferentFilesWithMatchingSizes() = runBlocking {
         val context = RuntimeEnvironment.getApplication()
         val card = files.newFolder("card")
         val phone = files.newFolder("phone")
         card.resolve("photo.JPG").writeText("same photo")
-        phone.resolve("renamed.JPG").writeText("same photo")
+        val existingPhoto = phone.resolve("renamed.JPG").apply { writeText("same photo") }
         card.resolve("clip.MP4").writeText("new video")
         phone.resolve("clip.MP4").writeText("old video")
-        val sourceReads = mutableListOf<String>()
-        registerTestDocuments(context, onRead = { if (it.startsWith("card/")) sourceReads.add(it) })
+        val reads = mutableListOf<String>()
+        val stages = mutableListOf<String>()
+        registerTestDocuments(context, onRead = { reads.add(it) }, onCreate = { stages.add(it) })
         val source = DocumentsContract.buildTreeDocumentUri(AUTHORITY, "card")
         val destination = DocumentsContract.buildTreeDocumentUri(AUTHORITY, "phone")
-        val importer = MediaImporter(context)
 
-        val first = importer.sync(source, destination) {}
+        val first = MediaImporter(context).sync(source, destination) {}
         assertEquals(1, first.copied)
         assertEquals(1, first.skipped)
+        assertEquals(1, stages.size)
+        assertTrue("phone/renamed.JPG" in reads)
         assertFalse(phone.resolve("photo.JPG").exists())
         assertEquals("old video", phone.resolve("clip.MP4").readText())
         assertEquals("new video", phone.resolve("clip (2).MP4").readText())
 
-        sourceReads.clear()
-        val repeat = importer.sync(source, destination, skipDeletedFiles = false) {}
+        reads.clear()
+        stages.clear()
+        val repeat = MediaImporter(context).sync(source, destination, skipDeletedFiles = false) {}
         assertEquals(0, repeat.copied)
         assertEquals(2, repeat.skipped)
+        assertTrue(reads.isEmpty())
+        assertTrue(stages.isEmpty())
+
+        val previousModified = existingPhoto.lastModified()
+        existingPhoto.writeText("new pixels")
+        assertTrue(existingPhoto.setLastModified(previousModified + 10_000))
+        val afterEdit = MediaImporter(context).sync(source, destination, skipDeletedFiles = false) {}
+        assertEquals(1, afterEdit.copied)
+        assertEquals(1, afterEdit.skipped)
+        assertEquals("same photo", phone.resolve("photo.JPG").readText())
+        assertEquals("new pixels", existingPhoto.readText())
+        assertTrue("phone/renamed.JPG" in reads)
+    }
+
+    @Test
+    fun syncDiscardsAStagedDuplicateFoundDuringTheSameSync() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val card = files.newFolder("card")
+        val phone = files.newFolder("phone")
+        card.resolve("photo.JPG").writeText("same photo")
+        card.resolve("renamed.JPG").writeText("same photo")
+        val sourceReads = mutableListOf<String>()
+        registerTestDocuments(context, onRead = { if (it.startsWith("card/")) sourceReads.add(it) })
+        val source = DocumentsContract.buildTreeDocumentUri(AUTHORITY, "card")
+        val destination = DocumentsContract.buildTreeDocumentUri(AUTHORITY, "phone")
+
+        val result = MediaImporter(context).sync(source, destination) {}
+        assertEquals(1, result.copied)
+        assertEquals(1, result.skipped)
+        assertEquals(listOf("card/photo.JPG", "card/renamed.JPG"), sourceReads.sorted())
+        assertEquals("same photo", phone.listFiles()!!.single().readText())
+        ImportHistory(context).use { assertTrue(it.unverifiedStages(destination.toString()).isEmpty()) }
+    }
+
+    @Test
+    fun syncDiscardsIncompleteStagesAndRecoversVerifiedCopies() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val card = files.newFolder("card")
+        val phone = files.newFolder("phone")
+        card.resolve("clip.MP4").writeText("new video")
+        val abandoned = phone.resolve(".photorawsync-interrupted.part").apply { writeText("partial") }
+        val sourceReads = mutableListOf<String>()
+        var blockPublish = true
+        registerTestDocuments(
+            context,
+            onRead = { if (it.startsWith("card/")) sourceReads.add(it) },
+            rejectRename = { file, _ -> blockPublish && file.name.endsWith(".part") }
+        )
+        val source = DocumentsContract.buildTreeDocumentUri(AUTHORITY, "card")
+        val destination = DocumentsContract.buildTreeDocumentUri(AUTHORITY, "phone")
+        ImportHistory(context).use { it.recordUnverifiedStage(destination.toString(), abandoned.name) }
+
+        val failed = runCatching { MediaImporter(context).sync(source, destination) {} }
+        assertTrue(failed.exceptionOrNull() is SyncException)
+        assertFalse(abandoned.exists())
+        assertEquals(listOf("card/clip.MP4"), sourceReads)
+        ImportHistory(context).use {
+            assertTrue(it.unverifiedStages(destination.toString()).isEmpty())
+            assertTrue(it.pending(destination.toString()).single().ready)
+        }
+
+        blockPublish = false
+        sourceReads.clear()
+        val retry = MediaImporter(context).sync(source, destination) {}
+        assertEquals(1, retry.copied)
+        assertEquals(0, retry.skipped)
         assertTrue(sourceReads.isEmpty())
+        assertEquals(listOf("clip.MP4"), phone.list()!!.toList())
+        assertEquals("new video", phone.resolve("clip.MP4").readText())
     }
 
     @Test
@@ -471,6 +544,27 @@ class MediaImporterTest {
             assertEquals(listOf("new"), history.pending("phone").map { it.digest })
             history.finish("phone", "new", published = false)
             assertEquals(setOf("old", "new"), history.clearedDigests("phone"))
+        }
+    }
+
+    @Test
+    fun migratingVersionFivePreservesCachedSourceFingerprints() {
+        val context = RuntimeEnvironment.getApplication()
+        val tree = DocumentsContract.buildTreeDocumentUri(AUTHORITY, "card")
+        val uri = DocumentsContract.buildDocumentUriUsingTree(tree, "card/clip.MP4")
+        val file = MediaDocument(uri, "clip.MP4", "video/mp4", size = 9, modified = 10)
+        ImportHistory(context).use { history ->
+            history.rememberFingerprint("phone", file, "known digest")
+            history.writableDatabase.apply {
+                execSQL("ALTER TABLE file_fingerprints RENAME TO source_fingerprints")
+                execSQL("DROP TABLE unverified_stages")
+                version = 5
+            }
+        }
+        ImportHistory(context).use { history ->
+            assertEquals("known digest", history.fingerprint("phone", file))
+            history.recordUnverifiedStage("phone", "unfinished.part")
+            assertEquals(listOf("unfinished.part"), history.unverifiedStages("phone"))
         }
     }
 
@@ -857,9 +951,10 @@ class MediaImporterTest {
         rejectDelete: (File) -> Boolean = { false },
         rejectRename: (File, String) -> Boolean = { _, _ -> false },
         onRead: (String) -> Unit = {},
+        onCreate: (String) -> Unit = {},
         rejectMove: (File, File) -> Boolean = { _, _ -> false }
     ) {
-        val provider = TestDocuments(files.root, rejectDelete, rejectMove, rejectRename, omitSizes, onRead)
+        val provider = TestDocuments(files.root, rejectDelete, rejectMove, rejectRename, omitSizes, onRead, onCreate)
         provider.attachInfo(context, ProviderInfo().apply {
             authority = AUTHORITY
             packageName = context.packageName
@@ -877,7 +972,8 @@ class MediaImporterTest {
         private val rejectMove: (File, File) -> Boolean,
         private val rejectRename: (File, String) -> Boolean,
         private val omitSizes: Boolean,
-        private val onRead: (String) -> Unit
+        private val onRead: (String) -> Unit,
+        private val onCreate: (String) -> Unit
     ) : DocumentsProvider() {
         override fun onCreate(): Boolean = true
 
@@ -908,7 +1004,9 @@ class MediaImporterTest {
         override fun createDocument(parentDocumentId: String, mimeType: String, displayName: String): String {
             val file = root.resolve(parentDocumentId).resolve(displayName)
             check(if (mimeType == Document.MIME_TYPE_DIR) file.mkdir() else file.createNewFile())
-            return id(file)
+            val documentId = id(file)
+            onCreate(documentId)
+            return documentId
         }
 
         override fun moveDocument(

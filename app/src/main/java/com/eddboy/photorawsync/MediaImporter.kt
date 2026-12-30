@@ -63,7 +63,6 @@ internal class MediaImporter(private val context: Context) {
             throw SyncException("Choose two separate folders for the card and the phone.")
         }
 
-        val destinationRoot = documentUri(destination, destinationId)
         val destinationFiles = folderOperation("Open the phone folder again and check that it is writable.") {
             folderName(destination)
             documents.children(destination, destinationId).associateByTo(mutableMapOf()) { it.name.lowercase(Locale.ROOT) }
@@ -76,13 +75,19 @@ internal class MediaImporter(private val context: Context) {
         var progress = ImportProgress(total = media.size)
         onProgress(progress)
 
-        val recovered = mutableSetOf<String>()
         // Reconcile documents left by an app or device interruption before importing new files.
+        for (name in history.unverifiedStages(destinationKey)) {
+            val staging = destinationFiles.remove(name.lowercase(Locale.ROOT))
+            if (staging != null) deleteStaging(staging.uri)
+            history.removeUnverifiedStage(destinationKey, name)
+        }
+
+        val recovered = mutableSetOf<String>()
         for (entry in history.pending(destinationKey)) {
             val staging = destinationFiles.remove(entry.stagingName.lowercase(Locale.ROOT))
             if (entry.ready) {
                 if (staging != null) {
-                    val published = publish(staging.uri, entry.originalName, destinationFiles.keys)
+                    val published = publish(destination, staging.uri, entry.originalName, destinationFiles.keys)
                     destinationFiles[published.name.lowercase(Locale.ROOT)] = published
                     recovered.add(entry.digest)
                     progress = progress.copy(copied = progress.copied + 1)
@@ -96,15 +101,21 @@ internal class MediaImporter(private val context: Context) {
         }
 
         val clearedDigests = history.clearedDigests(destinationKey)
+        val suppressedNames = if (skipDeletedFiles) history.suppressedNames(destinationKey) else emptySet()
         val replacements = history.replacements(destinationKey)
-        val presentCopies = ExistingCopies(destinationFiles.values, replacements)
+        val presentCopies = ExistingCopies(destinationFiles.values, replacements, destinationKey, history)
         val archivedCopies by lazy {
             val archive = destinationFiles.values.rejectedDirectory()
             val files = if (archive == null) emptyList() else folderOperation("Couldn’t check existing files in _rejected.") {
                 documents.children(destination, DocumentsContract.getDocumentId(archive.uri))
             }
-            ExistingCopies(files, replacements)
+            ExistingCopies(files, replacements, destinationKey, history)
         }
+
+        suspend fun alreadyImported(digest: String, size: Long?): Boolean =
+            digest in recovered ||
+                (skipDeletedFiles && digest !in clearedDigests && history.contains(destinationKey, digest)) ||
+                presentCopies.contains(digest, size) || archivedCopies.contains(digest, size)
 
         val sizeWeighted = media.all { it.size != null }
         fun weight(file: MediaDocument): Double =
@@ -124,27 +135,26 @@ internal class MediaImporter(private val context: Context) {
             onProgress(progress)
             try {
                 var fileBytes = file.size ?: 0L
-                val measureSize: ((Long) -> Unit)? = if (file.size == null) { bytes -> fileBytes = bytes } else null
-                val cachedDigest = history.sourceFingerprint(destinationKey, file)
-                val digest = cachedDigest ?: fingerprintMedia(resolver, file, onBytesProcessed = measureSize)
-                if (recovered.remove(digest)) {
-                    if (cachedDigest == null) history.rememberSourceFingerprint(destinationKey, file, digest)
-                    continue
-                }
-                val wasCleared = digest in clearedDigests
-                val alreadyImported = (skipDeletedFiles && !wasCleared && history.contains(destinationKey, digest)) ||
-                    presentCopies.contains(digest, file.size) || archivedCopies.contains(digest, file.size)
-                if (alreadyImported) {
-                    if (wasCleared) history.rememberPresentCopy(destinationKey, digest)
-                    if (cachedDigest == null) history.rememberSourceFingerprint(destinationKey, file, digest)
-                    progress = progress.copy(skipped = progress.skipped + 1)
+                val cachedDigest = history.fingerprint(destinationKey, file)
+                // Probe likely duplicates before writing. Size and history names only select the read order.
+                val digestBeforeCopy = cachedDigest ?: if (
+                    file.size == null || file.name.lowercase(Locale.ROOT) in suppressedNames ||
+                    presentCopies.hasPossibleSize(file.size) || archivedCopies.hasPossibleSize(file.size)
+                ) {
+                    fingerprintMedia(resolver, file) { bytes -> fileBytes = bytes }
                 } else {
-                    // If the copy fails verification, the retry must read a fresh source digest.
-                    if (cachedDigest != null) history.forgetSourceFingerprint(destinationKey, file)
+                    null
+                }
+
+                val result = if (digestBeforeCopy != null && alreadyImported(digestBeforeCopy, file.size)) {
+                    ImportResult(digestBeforeCopy)
+                } else {
+                    // Re-read the source fingerprint on retry if a cached fingerprint failed verification.
+                    if (cachedDigest != null) history.forgetFingerprint(destinationKey, file)
                     progress = progress.copy(copying = true)
                     onProgress(progress)
-                    val published = importFile(
-                        file, digest, destinationRoot, destinationKey, destinationFiles.keys, history
+                    copyFile(
+                        file, digestBeforeCopy, destination, destinationFiles.keys, history, ::alreadyImported
                     ) { copiedBytes ->
                         val fraction = if (fileBytes > 0) {
                             (copiedBytes.toDouble() / fileBytes).coerceAtMost(1.0)
@@ -157,10 +167,18 @@ internal class MediaImporter(private val context: Context) {
                             onProgress(progress)
                         }
                     }
+                }
+                val published = result.published
+                if (published != null) {
                     destinationFiles[published.name.lowercase(Locale.ROOT)] = published
-                    presentCopies.remember(digest)
-                    history.rememberSourceFingerprint(destinationKey, file, digest)
+                    presentCopies.remember(result.digest)
                     progress = progress.copy(copied = progress.copied + 1)
+                } else {
+                    if (cachedDigest == null) history.rememberFingerprint(destinationKey, file, result.digest)
+                    if (!recovered.remove(result.digest)) {
+                        if (result.digest in clearedDigests) history.rememberPresentCopy(destinationKey, result.digest)
+                        progress = progress.copy(skipped = progress.skipped + 1)
+                    }
                 }
             } catch (e: SyncException) {
                 throw e
@@ -175,15 +193,21 @@ internal class MediaImporter(private val context: Context) {
 
     private inner class ExistingCopies(
         files: Collection<MediaDocument>,
-        private val replacements: Map<String, List<EditedImport>>
+        private val replacements: Map<String, List<EditedImport>>,
+        private val destination: String,
+        private val history: ImportHistory
     ) {
-        private val editedSizes = replacements.values.flatten().mapTo(mutableSetOf()) { it.size }
-        private val uncheckedBySize = files
-            .filter { it.mime != Document.MIME_TYPE_DIR && !it.isTemporary }
+        private val editedSizes = replacements.values.asSequence().flatten().map { it.size }.toSet()
+        private val copies = files.filter { it.mime != Document.MIME_TYPE_DIR && !it.isTemporary }
+        // Only the files present when sync began influence whether to hash a source before copying.
+        private val possibleSizes = copies.mapTo(mutableSetOf(), MediaDocument::size)
+        private val uncheckedBySize = copies
             // Edited copies can match a source of a different size. Check them with unknown-size copies.
             .groupBy { file -> file.size?.takeUnless { it in editedSizes } }
             .toMutableMap()
         private val digests = mutableSetOf<String>()
+
+        fun hasPossibleSize(size: Long): Boolean = size in possibleSizes || null in possibleSizes
 
         suspend fun contains(digest: String, size: Long?): Boolean =
             folderOperation("Couldn’t check existing files in the phone folder.") {
@@ -194,7 +218,10 @@ internal class MediaImporter(private val context: Context) {
                     uncheckedBySize.remove(size).orEmpty() + uncheckedBySize.remove(null).orEmpty()
                 }
                 for (file in candidates) {
-                    val fingerprint = fingerprintMedia(resolver, file)
+                    currentCoroutineContext().ensureActive()
+                    val fingerprint = history.fingerprint(destination, file) ?: fingerprintMedia(resolver, file).also {
+                        history.rememberFingerprint(destination, file, it)
+                    }
                     digests.add(fingerprint)
                     replacements[fingerprint]?.forEach { digests.add(it.originalDigest) }
                 }
@@ -206,53 +233,76 @@ internal class MediaImporter(private val context: Context) {
         }
     }
 
-    private suspend fun importFile(
+    private data class ImportResult(val digest: String, val published: MediaDocument? = null)
+
+    private suspend fun copyFile(
         file: MediaDocument,
-        digest: String,
-        destinationRoot: Uri,
-        destinationKey: String,
+        expectedDigest: String?,
+        destination: Uri,
         existingNames: Set<String>,
         history: ImportHistory,
+        alreadyImported: suspend (String, Long) -> Boolean,
         onBytesCopied: (Long) -> Unit
-    ): MediaDocument {
+    ): ImportResult {
+        val destinationKey = destination.toString()
         val stageName = "$IMPORT_STAGING_PREFIX${UUID.randomUUID()}.part"
-        val pending = PendingImport(digest, file.name, stageName)
-        history.begin(destinationKey, pending)
+        history.recordUnverifiedStage(destinationKey, stageName)
+        val destinationRoot = documentUri(destination, DocumentsContract.getTreeDocumentId(destination))
         val staging = DocumentsContract.createDocument(resolver, destinationRoot, STAGING_MIME, stageName)
             ?: throw IOException("Could not create a temporary file")
 
+        var bytesCopied = 0L
+        val digest: String
+        val duplicate: Boolean
         try {
-            val copiedDigest = resolver.openOutputStream(staging, "wt")?.use { output ->
-                fingerprintMedia(resolver, file, output, onBytesProcessed = onBytesCopied)
+            digest = resolver.openOutputStream(staging, "wt")?.use { output ->
+                fingerprintMedia(resolver, file, output) { bytes ->
+                    bytesCopied = bytes
+                    onBytesCopied(bytes)
+                }
             } ?: throw IOException("Could not open the temporary file")
-            if (copiedDigest != digest) throw IOException("The source file changed while copying")
-        } catch (e: IOException) {
-            discardIncomplete(staging, destinationKey, digest, history, e)
-            throw e
-        } catch (e: SecurityException) {
-            discardIncomplete(staging, destinationKey, digest, history, e)
-            throw e
+            if (expectedDigest != null && digest != expectedDigest) {
+                throw IOException("The source file changed while copying")
+            }
+            if (expectedDigest == null) checkSourceAfterCopy(file, bytesCopied)
+
+            duplicate = expectedDigest == null && alreadyImported(digest, bytesCopied)
+            if (!duplicate) {
+                val stagedFile = MediaDocument(staging, stageName, STAGING_MIME, bytesCopied)
+                if (fingerprintMedia(resolver, stagedFile) != digest) {
+                    throw IOException("Could not verify the temporary file")
+                }
+            }
+        } catch (error: Exception) {
+            try {
+                deleteStaging(staging)
+                history.removeUnverifiedStage(destinationKey, stageName)
+            } catch (cleanupError: Exception) {
+                error.addSuppressed(cleanupError)
+            }
+            throw error
         }
 
-        // Commit the verified staging record before exposing the finished file under its real name.
-        history.markReady(destinationKey, digest)
-        val published = publish(staging, file.name, existingNames)
+        if (duplicate) {
+            deleteStaging(staging)
+            history.removeUnverifiedStage(destinationKey, stageName)
+            return ImportResult(digest)
+        }
+
+        // Replace the incomplete-stage record before exposing the verified file under its final name.
+        history.commitVerifiedStage(destinationKey, file, PendingImport(digest, file.name, stageName))
+        val published = publish(destination, staging, file.name, existingNames)
         history.finish(destinationKey, digest)
-        return published
+        if (published.size == bytesCopied) history.rememberFingerprint(destinationKey, published, digest)
+        return ImportResult(digest, published)
     }
 
-    private fun discardIncomplete(
-        staging: Uri,
-        destination: String,
-        digest: String,
-        history: ImportHistory,
-        error: Exception
-    ) {
-        try {
-            deleteStaging(staging)
-            history.discard(destination, digest)
-        } catch (cleanupError: Exception) {
-            error.addSuppressed(cleanupError)
+    private fun checkSourceAfterCopy(file: MediaDocument, bytesCopied: Long) {
+        val current = documents.document(file.uri, file.uri)
+        if ((current.size != null && current.size != bytesCopied) ||
+            (file.modified > 0 && current.modified > 0 && file.modified != current.modified)
+        ) {
+            throw IOException("The source file changed while copying")
         }
     }
 
@@ -262,14 +312,16 @@ internal class MediaImporter(private val context: Context) {
         }
     }
 
-    private fun publish(staging: Uri, originalName: String, existingNames: Set<String>): MediaDocument {
+    private fun publish(
+        destination: Uri,
+        staging: Uri,
+        originalName: String,
+        existingNames: Set<String>
+    ): MediaDocument {
         val name = availableDocumentName(originalName, existingNames)
         val uri = DocumentsContract.renameDocument(resolver, staging, name)
             ?: throw IOException("Could not publish the completed file")
-        val displayName = resolver.query(uri, arrayOf(Document.COLUMN_DISPLAY_NAME), null, null)
-            ?.use { if (it.moveToFirst()) it.getString(0) else null }
-            ?: name
-        return MediaDocument(uri, displayName, "", null)
+        return documents.documentOrNull(destination, uri) ?: MediaDocument(uri, name, "", null)
     }
 
     private suspend fun scanMedia(tree: Uri, rootId: String, destination: Uri): List<MediaDocument> {
