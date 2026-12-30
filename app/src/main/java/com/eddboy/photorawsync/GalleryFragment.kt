@@ -68,7 +68,8 @@ class GalleryFragment : Fragment(R.layout.screen_gallery) {
         super.onCreate(savedInstanceState)
         selection = GallerySelection(
             GalleryFilter.fromName(savedInstanceState?.getString(SELECTED_FILTER)),
-            RatingFilter.fromName(savedInstanceState?.getString(SELECTED_RATING_FILTER)),
+            RatingFilter.fromName(savedInstanceState?.getString(SELECTED_RATING_FILTER))
+        ).withFolder(
             GalleryFolder.fromName(
                 savedInstanceState?.getString(CULLING_FOLDER),
                 if (savedInstanceState?.getBoolean(REJECTED_ONLY) == true) GalleryFolder.REJECTED else GalleryFolder.ACTIVE
@@ -159,7 +160,7 @@ class GalleryFragment : Fragment(R.layout.screen_gallery) {
         folderButtons?.forEach { (folder, button) ->
             button.setOnClickListener {
                 val target = if (selection.folder == folder) GalleryFolder.ACTIVE else folder
-                selection = selection.copy(folder = target)
+                selection = selection.withFolder(target)
                 if (!selection.rejectedOnly) resetDeleteSelection()
                 triedEarlierMoves = false
                 syncFilterButtons()
@@ -200,7 +201,7 @@ class GalleryFragment : Fragment(R.layout.screen_gallery) {
             button.text = if (items == null) {
                 getString(label)
             } else {
-                getString(countLabel, items.count { it.cullingFolder == folder })
+                getString(countLabel, items.count { it.filedIn(folder) })
             }
         }
     }
