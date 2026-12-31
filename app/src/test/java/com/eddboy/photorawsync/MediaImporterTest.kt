@@ -11,11 +11,15 @@ import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import android.provider.DocumentsProvider
+import android.view.View
+import android.widget.ImageView
+import androidx.appcompat.app.AlertDialog
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.navigation.NavigationBarView
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -30,6 +34,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowContentResolver
+import org.robolectric.shadows.ShadowDialog
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.RandomAccessFile
@@ -400,6 +405,73 @@ class MediaImporterTest {
         val gallery = images.list(destination)
         assertEquals(8, gallery.size)
         assertEquals(ambiguous + standalone, gallery.filter { it.rawAlternative == null }.map { it.primary.name }.toSet())
+    }
+
+    @Test
+    @Config(qualifiers = "sw320dp-w320dp-h700dp")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun jpegEditorRestoresRotationWithoutChangingSource() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val phone = files.newFolder("jpeg-editor")
+        val jpeg = phone.resolve("pair.JPG")
+        val bitmap = Bitmap.createBitmap(64, 32, Bitmap.Config.ARGB_8888)
+        jpeg.outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it)) }
+        val jpegBytes = jpeg.readBytes()
+        phone.resolve("pair.RAF").writeText("paired RAW")
+        registerTestDocuments(context)
+        val folder = DocumentsContract.buildTreeDocumentUri(AUTHORITY, phone.name)
+        val item = GalleryImages(context).list(folder).single()
+        val intent = ImageViewerActivity.intent(context, folder, item.primary.uri, GallerySelection())
+        val controller = Robolectric.buildActivity(ImageViewerActivity::class.java, intent)
+        val activity = controller.get()
+        activity.setTheme(R.style.Theme_PhotoRawSync_Viewer)
+        controller.setup()
+        try {
+            suspend fun await(condition: () -> Boolean) = withTimeout(5.seconds) {
+                while (!condition()) {
+                    shadowOf(Looper.getMainLooper()).idle()
+                    delay(10.milliseconds)
+                }
+            }
+
+            val edit = activity.requireViewById<View>(R.id.viewer_edit_overlay)
+            await { edit.visibility == View.VISIBLE }
+            activity.requireViewById<MaterialButton>(R.id.viewer_raw).performClick()
+            assertEquals(View.GONE, edit.visibility)
+            activity.requireViewById<MaterialButton>(R.id.viewer_jpeg).performClick()
+            assertEquals(View.VISIBLE, edit.visibility)
+
+            val manager = activity.supportFragmentManager
+            edit.performClick()
+            val editor = manager.findFragmentByTag(JpegEditorDialog.TAG) as JpegEditorDialog
+            val rotate = editor.requireView().requireViewById<View>(R.id.jpeg_editor_rotate)
+            await { rotate.isEnabled }
+            rotate.performClick()
+
+            val state = manager.saveFragmentInstanceState(editor)
+            editor.dismiss()
+            manager.executePendingTransactions()
+            val restored = JpegEditorDialog.create(item.primary)
+            restored.setInitialSavedState(state)
+            restored.showNow(manager, JpegEditorDialog.TAG)
+            val view = restored.requireView()
+            await { view.requireViewById<View>(R.id.jpeg_editor_rotate).isEnabled }
+            val preview = view.requireViewById<ImageView>(R.id.jpeg_editor_preview)
+            preview.layout(0, 0, 320, 480)
+            val direction = floatArrayOf(1f, 0f)
+            preview.imageMatrix.mapVectors(direction)
+            assertEquals(0f, direction[0], 0.001f)
+            assertTrue(direction[1] > 0f)
+
+            view.requireViewById<View>(R.id.jpeg_editor_cancel).performClick()
+            val discard = ShadowDialog.getLatestDialog() as AlertDialog
+            assertTrue(discard.isShowing)
+            discard.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+            await { !restored.isAdded }
+            assertArrayEquals(jpegBytes, jpeg.readBytes())
+        } finally {
+            controller.pause().stop().destroy()
+        }
     }
 
     @Test

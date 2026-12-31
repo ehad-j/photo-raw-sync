@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="jpeg_editor_title">Edit photo</string>
+    <string name="jpeg_editor_rotate">Rotate 90°</string>
+    <string name="jpeg_editor_preview_description">Photo preview</string>
+    <string name="jpeg_editor_open_failed">Couldn’t open this JPEG.</string>
+    <string name="jpeg_editor_discard_title">Discard changes?</string>
+    <string name="jpeg_editor_keep_editing">Keep editing</string>
+    <string name="jpeg_editor_discard">Discard</string>
+    <string name="jpeg_editor_cancel">Cancel</string>
+</resources>

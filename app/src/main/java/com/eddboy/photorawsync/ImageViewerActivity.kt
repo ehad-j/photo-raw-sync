@@ -50,6 +50,7 @@ class ImageViewerActivity : AppCompatActivity() {
     private lateinit var hqButton: MaterialButton
     private lateinit var formatSelector: MaterialButtonToggleGroup
     private lateinit var viewerMenu: ViewerMenuView
+    private lateinit var jpegEdit: View
     private var filmstrip: ViewerFilmstrip? = null
     private var highQualityPosition = RecyclerView.NO_POSITION
     private var currentMedia: Uri? = null
@@ -110,6 +111,16 @@ class ImageViewerActivity : AppCompatActivity() {
         findViewById<View>(R.id.viewer_info).setOnClickListener {
             viewerMenu.close()
             currentVersion?.let(::showMediaInfo)
+        }
+        jpegEdit = findViewById(
+            if (resources.getBoolean(R.bool.viewer_edit_in_toolbar)) R.id.viewer_edit else R.id.viewer_edit_overlay
+        )
+        jpegEdit.setOnClickListener {
+            val media = currentVersion?.takeIf { it.canEditJpeg } ?: return@setOnClickListener
+            val item = currentItem ?: return@setOnClickListener
+            if (viewerSession.isChanging(item) || supportFragmentManager.isStateSaved) return@setOnClickListener
+            viewerMenu.close()
+            JpegEditorDialog.create(media).showNow(supportFragmentManager, JpegEditorDialog.TAG)
         }
         val dismissMenuOnBack = object : OnBackPressedCallback(false) {
             override fun handleOnBackPressed() = viewerMenu.close()
@@ -411,6 +422,8 @@ class ImageViewerActivity : AppCompatActivity() {
             isVisible = item != null
             isEnabled = !changing
         }
+        jpegEdit.isVisible = edit && currentVersion?.canEditJpeg == true
+        jpegEdit.isEnabled = !changing
         if (strip != null) {
             findViewById<MaterialButton>(R.id.viewer_filmstrip_toggle).apply {
                 isVisible = canBrowse

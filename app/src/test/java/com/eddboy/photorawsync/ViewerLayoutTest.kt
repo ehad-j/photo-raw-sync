@@ -81,6 +81,7 @@ class ViewerLayoutTest {
             val hq = viewer.requireViewById<View>(R.id.viewer_hq)
             val info = viewer.requireViewById<View>(R.id.viewer_info)
             val more = viewer.requireViewById<View>(R.id.viewer_more)
+            val edit = viewer.requireViewById<View>(R.id.viewer_edit_overlay)
             val navigation = viewer.requireViewById<View>(R.id.viewer_rating_navigation)
             val previous = viewer.requireViewById<View>(R.id.viewer_rating_previous)
             val next = viewer.requireViewById<View>(R.id.viewer_rating_next)
@@ -89,6 +90,7 @@ class ViewerLayoutTest {
             assertEquals(View.GONE, viewer.requireViewById<View>(R.id.viewer_file_identity).visibility)
 
             info.visibility = View.VISIBLE
+            edit.visibility = View.VISIBLE
             format.visibility = View.VISIBLE
             viewer.requireViewById<View>(R.id.viewer_rating_editor).visibility = View.VISIBLE
             repeat(5) { LayoutInflater.from(stars.context).inflate(R.layout.item_rating_star, stars, true) }
@@ -97,7 +99,11 @@ class ViewerLayoutTest {
             assertTrue(format.width > 0 && info.width > 0)
             assertTrue(back.right <= format.left && format.right <= hq.left)
             assertTrue(hq.right <= info.left && info.right <= more.left && more.right <= toolbar.width)
-            assertTrue(viewer.requireViewById<View>(R.id.viewer_media).top >= toolbar.bottom)
+            val media = viewer.requireViewById<FrameLayout>(R.id.viewer_media)
+            assertTrue(media.top >= toolbar.bottom)
+            assertSame(media, edit.parent)
+            assertTrue(edit.width == back.width && edit.height == back.height)
+            assertTrue(edit.left >= 0 && edit.right <= media.width)
             assertTrue(stars.childCount == 5 && stars.width > 0)
             assertTrue(previous.left >= 0 && next.right <= navigation.width)
             assertTrue(previous.right <= stars.left && stars.right <= next.left)

@@ -54,6 +54,16 @@
             android:textSize="14sp"
             android:textStyle="bold"
             android:visibility="gone" />
+        <androidx.appcompat.widget.AppCompatImageButton
+            android:id="@+id/viewer_edit_overlay"
+            style="@style/Widget.PhotoRawSync.IconButton"
+            android:layout_gravity="top|end"
+            android:layout_margin="12dp"
+            android:contentDescription="@string/jpeg_editor_title"
+            android:tooltipText="@string/jpeg_editor_title"
+            android:visibility="gone"
+            app:srcCompat="@drawable/ic_edit_photo" />
+
     </FrameLayout>
 
     <LinearLayout
@@ -189,6 +199,14 @@
             android:tooltipText="@string/viewer_view_info"
             android:visibility="gone"
             app:srcCompat="@drawable/ic_view_info" />
+
+        <androidx.appcompat.widget.AppCompatImageButton
+            android:id="@+id/viewer_edit"
+            style="@style/Widget.PhotoRawSync.Viewer.IconButton"
+            android:contentDescription="@string/jpeg_editor_title"
+            android:tooltipText="@string/jpeg_editor_title"
+            android:visibility="gone"
+            app:srcCompat="@drawable/ic_edit_photo" />
 
         <androidx.appcompat.widget.AppCompatImageButton
             android:id="@+id/viewer_more"

@@ -119,7 +119,13 @@ internal class GalleryImages(private val context: Context) {
         previewSlot.withPermit { decode(photo, PREVIEW_EDGE) }
     }
 
-    suspend fun fullResolution(photo: MediaDocument): Bitmap? = decodeFullResolution {
+    suspend fun jpegEditorPreview(uri: Uri): Bitmap? = decodeWithMemoryGuard {
+        previewOrNull {
+            decodeImage(ImageDecoder.createSource(resolver, uri), PREVIEW_EDGE, jpegOnly = true)
+        }
+    }
+
+    suspend fun fullResolution(photo: MediaDocument): Bitmap? = decodeWithMemoryGuard {
         val embedded = if (photo.name.endsWith(".raf", ignoreCase = true)) {
             decodeRafPreview(photo.uri, edge = null)
         } else {
@@ -128,11 +134,11 @@ internal class GalleryImages(private val context: Context) {
         embedded ?: decodeImage(photo.uri, edge = null)
     }
 
-    suspend fun fullResolution(jpeg: File): Bitmap? = decodeFullResolution {
+    suspend fun fullResolution(jpeg: File): Bitmap? = decodeWithMemoryGuard {
         previewOrNull { decodeImage(ImageDecoder.createSource(jpeg), edge = null) }
     }
 
-    private suspend fun decodeFullResolution(decode: () -> Bitmap?): Bitmap? = withContext(Dispatchers.IO) {
+    private suspend fun decodeWithMemoryGuard(decode: () -> Bitmap?): Bitmap? = withContext(Dispatchers.IO) {
         previewSlot.withPermit {
             try {
                 decode()
@@ -172,8 +178,13 @@ internal class GalleryImages(private val context: Context) {
         decodeImage(ImageDecoder.createSource(resolver, uri), edge, croppedThumbnail)
     }
 
-    private fun decodeImage(source: ImageDecoder.Source, edge: Int?, croppedThumbnail: Boolean = false): Bitmap =
-        ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+    private fun decodeImage(
+        source: ImageDecoder.Source,
+        edge: Int?,
+        croppedThumbnail: Boolean = false,
+        jpegOnly: Boolean = false
+    ): Bitmap = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+            if (jpegOnly && info.mimeType != "image/jpeg") throw IOException("Expected a JPEG")
             val size = info.size
             if (edge == null) {
                 val bytesPerPixel = if (info.colorSpace?.isWideGamut == true) 8 else 4

@@ -6,6 +6,8 @@ PhotoRawSync is a single-module Android app that copies original photos and vide
 
 The app uses Kotlin, Android Views and XML, AppCompat, Material 3, and coroutines. The module is `:app` and the package is `com.eddboy.photorawsync`. [app/build.gradle.kts](app/build.gradle.kts) defines Android 10 as the minimum (`minSdk 29`) and currently compiles against and targets SDK 37. Dependencies are in [gradle/libs.versions.toml](gradle/libs.versions.toml).
 
+See the [JPEG editing implementation plan](JPEG_EDITING_PLAN.md) before working on the Gallery JPEG editor. Update its slice status and verification notes in the same change as the implementation.
+
 ## Code map
 
 Production Kotlin files are under `app/src/main/java/com/eddboy/photorawsync/`.
@@ -18,6 +20,7 @@ Production Kotlin files are under `app/src/main/java/com/eddboy/photorawsync/`.
 - `GalleryImages.kt` lists destination media and decodes thumbnails and viewer images off the main thread. `RafPreview.kt` validates and reads the embedded JPEG byte range from a seekable RAF.
 - `GalleryRatings.kt` loads and saves ratings and culling decisions through `GalleryRatingStore.kt`. `RatingFilter.kt` defines `GallerySelection`, which combines media type, rating, and the destination view.
 - `ImageViewerActivity.kt` hosts the viewer and assembles the three-dot menu. `ViewerAction.kt` defines file handoffs and `ViewerMenuView.kt` renders the options. `ViewerAdapter.kt` binds photo and video pages. `ViewerFilmstrip.kt` follows the current page and reuses the compact thumbnail cache. `ZoomablePhotoView.kt` handles zoom, pan, and swiping at the image edge.
+- `JpegEditorDialog.kt` opens an editor for the active JPEG and retains the rotation draft across recreation. The pencil sits below the toolbar on windows narrower than 400 dp so the JPEG/RAW toggle keeps its place beside Back. `GalleryImages.kt` validates and bounds the preview decode.
 - `MediaInfoReader.kt` reads image EXIF and video container metadata off the main thread. `MediaInfoSheet.kt` displays it for the selected viewer file and observes the actual decoded bitmap or video size from `ViewerAdapter`.
 - `ViewerVideoPage.kt` plays destination video URIs with Media3. Only the selected, attached video page starts a player. Leaving that page or stopping the activity releases playback resources.
 - `ImportHistory.kt` manages the SQLite copy journal in `import_history.db`. `GalleryMoves.kt` handles Selected and Rejected moves and restoration, and `RejectedDeletes.kt` handles permanent deletion.
