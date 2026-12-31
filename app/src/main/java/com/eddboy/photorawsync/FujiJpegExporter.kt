@@ -11,7 +11,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -19,7 +18,6 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.RandomAccessFile
-import java.util.UUID
 
 internal class FujiJpegExporter(context: Context) {
     private val application = context.applicationContext
@@ -166,25 +164,7 @@ internal class FujiJpegExporter(context: Context) {
         // A culling view can show files from its subfolder as well as pending files from the root.
         val galleryFiles = if (parentId == rootId) siblings else siblings + roots
         val name = availableStandaloneJpegName("${source.name.substringBeforeLast('.')}-$suffix.jpg", galleryFiles)
-        val parent = DocumentsContract.buildDocumentUriUsingTree(folder, parentId)
-        val stage = DocumentsContract.createDocument(
-            resolver, parent, "image/jpeg", "$IMPORT_STAGING_PREFIX${UUID.randomUUID()}.part"
-        ) ?: throw IOException("Could not create the JPEG in the phone folder")
-        var published = false
-        try {
-            val copied = resolver.openOutputStream(stage, "wt")?.use { output ->
-                jpeg.inputStream().use { it.copyTo(output) }
-            }
-            if (copied != jpeg.length()) throw IOException("Could not save the complete JPEG")
-            currentCoroutineContext().ensureActive()
-            val result = DocumentsContract.renameDocument(resolver, stage, name)
-                ?: throw IOException("Could not publish the JPEG in the phone folder")
-            published = true
-            destinationFileChanges.update { it + 1 }
-            return runCatching { documents.document(folder, result).name }.getOrDefault(name)
-        } finally {
-            if (!published) runCatching { DocumentsContract.deleteDocument(resolver, stage) }
-        }
+        return publishStandaloneJpeg(resolver, folder, parentId, name, jpeg)
     }
 
     private fun validateJpeg(file: File) {

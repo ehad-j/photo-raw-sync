@@ -5,19 +5,19 @@
 - Add an **Edit photo** pencil near **View info** in the Gallery viewer. Below 400 dp, place it just below the toolbar to keep the Back and **JPEG | RAW** controls on one row. Show it when the active file is a JPEG. In a JPEG/RAW pair, switch to **JPEG** to edit it. **Develop RAW with camera** remains in the three-dot menu and handles RAW development. The pencil follows the viewer controls in fullscreen.
 - Offer **Crop & rotate** (free crop, aspect ratios, straighten, 90° rotation, and flip), **Light** (exposure, contrast, highlights, and shadows), and **Color** (warmth, tint, and saturation). Include **Undo**, **Reset**, and press-and-hold comparison with the original.
 - **Save** writes the rendered result to the current phone JPEG at its existing name and location. Retain its rating, culling state, RAW pairing, and association with the original import. A paired RAF keeps its bytes and its camera development settings.
-- **Save as copy** exports a standalone JPEG with a collision-safe name. The proposed destination is the active Gallery root, including when editing from Selected or Rejected. The copy starts unrated and unfiled. The source item stays as it was.
+- **Save as copy** exports a standalone JPEG with a collision-safe name. The destination is the active Gallery root, including when editing from Selected or Rejected. The copy starts unrated and unfiled. The source item stays as it was.
 - Saved edits are baked into the output JPEG. Reopening the editor starts from that file with neutral controls. Unsaved edits stay in the session across configuration changes. Presets, retouching, and selective adjustments are outside this plan.
 
 ## Status and handoff
 
-The viewer pencil and rotate preview are implemented. **Save as copy** is the next slice.
+The viewer pencil, rotate preview, and **Save as copy** are implemented. **Save** over the existing JPEG is the next slice.
 
 Update this table in the same change as each slice. Mark the slice **In progress**, **Blocked**, or **Done** as appropriate, and record what passed, what still needs device verification, and the next task. Mark a slice **Done** after its acceptance checks pass. Keep new product decisions here and record any shared storage or viewer rules in [AGENTS.md](AGENTS.md) once implemented.
 
 | Slice | Status | Verification and handoff |
 | --- | --- | --- |
 | Viewer entry and rotate preview | Done | Debug build, 69 unit tests, and lint passed. Tests cover the 320 dp layout, paired variant switching, rotation state restoration, and discarding the draft without changing the JPEG. Fold hardware checks are tracked in the final slice. |
-| Save as copy | Planned | First end-to-end export |
+| Save as copy | Done | Debug build, 70 unit tests, and lint passed. Tests cover editor export, full-resolution pixels with EXIF orientation, capture metadata, collision-safe names, and retry after damaged staging. Real camera JPEG memory checks remain in the device verification slice. |
 | Save over the existing JPEG | Planned | Requires verified export and recovery |
 | Crop, flip, straighten, and edit history | Planned | Reuses both save paths |
 | Light controls | Planned | Reuses editor state and renderer |
@@ -34,9 +34,9 @@ Update this table in the same change as each slice. Mark the slice **In progress
 
 ### Save as copy
 
-- Render from the original JPEG at export resolution on a worker dispatcher. Use a bounded preview for interaction and apply the same orientation and edit math to both paths. Establish an export memory budget using real camera JPEGs. If an image exceeds that budget, report the error and retain the draft for retry.
+- Render from the original JPEG at full resolution on a worker dispatcher. The bounded preview and export use the same orientation and rotation. The initial pixel budget accounts for two 4-byte-per-pixel buffers and uses 80% of the device memory class up to 256 MiB. Report oversized images in the editor and keep the draft available for retry. Verify the budget on a physical device with real camera JPEGs.
 - Publish a staged, validated JPEG through the existing Storage Access Framework destination grant. Reuse standalone name allocation so the copy cannot collide with an existing file or become paired with a RAW. Return to the same viewer page after success and signal the Gallery to reload. Keep the draft on failure.
-- Normalize EXIF orientation to the exported pixels, retain supported capture metadata, and write dimensions that match the output. Check that embedded thumbnails and color profile information are appropriate for the new pixels.
+- Save the rendered pixels in sRGB and normalize EXIF orientation and dimensions. Keep supported camera, lens, capture time, exposure, and GPS tags, along with artist and copyright. Generate the EXIF for the output so the old embedded thumbnail and camera-private metadata stay with the source.
 - **Acceptance:** A rotated copy has the expected full-resolution dimensions and appears as an unrated, standalone Gallery item. Repeated copies get distinct names even with case-insensitive filename or RAW-stem conflicts. Verify unchanged source bytes and no visible partial export after an interrupted write.
 
 ### Save over the existing JPEG
@@ -71,6 +71,7 @@ Update this table in the same change as each slice. Mark the slice **In progress
 ## Existing code to start from
 
 - [JpegEditorDialog.kt](app/src/main/java/com/eddboy/photorawsync/JpegEditorDialog.kt) owns the rotation draft and fitted preview. `GalleryImages.jpegEditorPreview` validates the format and shares the viewer’s decode permit.
+- [JpegEditExport.kt](app/src/main/java/com/eddboy/photorawsync/JpegEditExport.kt) renders and validates a full-resolution JPEG. [StandaloneJpeg.kt](app/src/main/java/com/eddboy/photorawsync/StandaloneJpeg.kt) stages and verifies copies for the editor and the camera export.
 - Viewer actions, current variant, and page updates live in [ImageViewerActivity.kt](app/src/main/java/com/eddboy/photorawsync/ImageViewerActivity.kt). The toolbar is in [activity_image_viewer.xml](app/src/main/res/layout/activity_image_viewer.xml). `ViewerSession.change` and the paired-save refresh show how the viewer accepts a replacement URI.
 - [GalleryItem.kt](app/src/main/java/com/eddboy/photorawsync/GalleryItem.kt) allocates standalone JPEG names. [FujiJpegExporter.kt](app/src/main/java/com/eddboy/photorawsync/FujiJpegExporter.kt) stages a copy through SAF. [FujiPairSave.kt](app/src/main/java/com/eddboy/photorawsync/FujiPairSave.kt) covers recoverable replacement, rating aliases, and thumbnail invalidation. Reuse format-independent pieces while keeping camera conversion out of JPEG editing.
 - [ImportHistory.kt](app/src/main/java/com/eddboy/photorawsync/ImportHistory.kt) records original-to-edited fingerprints. [GalleryImages.kt](app/src/main/java/com/eddboy/photorawsync/GalleryImages.kt), [GalleryMoves.kt](app/src/main/java/com/eddboy/photorawsync/GalleryMoves.kt), [MediaImporter.kt](app/src/main/java/com/eddboy/photorawsync/MediaImporter.kt), and [RejectedDeletes.kt](app/src/main/java/com/eddboy/photorawsync/RejectedDeletes.kt) show where replacement recovery needs to apply. [GalleryFragment.kt](app/src/main/java/com/eddboy/photorawsync/GalleryFragment.kt) observes `destinationFileChanges`.

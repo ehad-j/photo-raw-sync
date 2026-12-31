@@ -5,6 +5,10 @@ import android.content.pm.ProviderInfo
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
 import android.os.CancellationSignal
 import android.os.Looper
 import android.os.ParcelFileDescriptor
@@ -14,6 +18,7 @@ import android.provider.DocumentsProvider
 import android.view.View
 import android.widget.ImageView
 import androidx.appcompat.app.AlertDialog
+import androidx.exifinterface.media.ExifInterface
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.navigation.NavigationBarView
 import kotlinx.coroutines.delay
@@ -37,6 +42,7 @@ import org.robolectric.shadows.ShadowContentResolver
 import org.robolectric.shadows.ShadowDialog
 import java.io.File
 import java.io.FileNotFoundException
+import java.io.IOException
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import kotlin.time.Duration.Companion.milliseconds
@@ -451,7 +457,7 @@ class MediaImporterTest {
             val state = manager.saveFragmentInstanceState(editor)
             editor.dismiss()
             manager.executePendingTransactions()
-            val restored = JpegEditorDialog.create(item.primary)
+            val restored = JpegEditorDialog.create(folder, item.primary)
             restored.setInitialSavedState(state)
             restored.showNow(manager, JpegEditorDialog.TAG)
             val view = restored.requireView()
@@ -468,9 +474,95 @@ class MediaImporterTest {
             assertTrue(discard.isShowing)
             discard.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
             await { !restored.isAdded }
+
+            edit.performClick()
+            val export = manager.findFragmentByTag(JpegEditorDialog.TAG) as JpegEditorDialog
+            val save = export.requireView().requireViewById<View>(R.id.jpeg_editor_save_copy)
+            await { save.isEnabled }
+            export.requireView().requireViewById<View>(R.id.jpeg_editor_rotate).performClick()
+            save.performClick()
+            await { !export.isAdded }
+            assertTrue(phone.resolve("pair-edited.jpg").isFile)
+            assertEquals(View.VISIBLE, edit.visibility)
             assertArrayEquals(jpegBytes, jpeg.readBytes())
         } finally {
             controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun editedJpegCopiesUseFullResolutionAndPreserveTheArchivedPair() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val phone = files.newFolder("jpeg-exports")
+        val selected = phone.resolve("_selected").apply { mkdir() }
+        val jpeg = selected.resolve("pair.JPG")
+        val raw = selected.resolve("pair.RAF").apply { writeText("original RAW") }
+        val bitmap = Bitmap.createBitmap(3000, 64, Bitmap.Config.ARGB_8888)
+        bitmap.eraseColor(Color.RED)
+        Canvas(bitmap).drawRect(1500f, 0f, 3000f, 64f, Paint().apply { color = Color.BLUE })
+        jpeg.outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.JPEG, 95, it)) }
+        val originalDate = "2025:12:30 12:34:56"
+        ExifInterface(jpeg).apply {
+            setAttribute(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_FLIP_HORIZONTAL.toString())
+            setAttribute(ExifInterface.TAG_DATETIME_ORIGINAL, originalDate)
+            setAttribute(ExifInterface.TAG_OFFSET_TIME_ORIGINAL, "-06:00")
+            setAttribute(ExifInterface.TAG_MAKE, "FUJIFILM")
+            setLatLong(41.5, -87.5)
+            saveAttributes()
+        }
+        val jpegBytes = jpeg.readBytes()
+        phone.resolve("PAIR-EDITED.RAF").writeText("unpaired RAW")
+        phone.resolve("PAIR-EDITED (1).JPG").writeText("existing JPEG")
+        var damageStage = true
+        registerTestDocuments(context, onRead = { id ->
+            if (damageStage && id.endsWith(".part")) files.root.resolve(id).writeText("interrupted write")
+        })
+        val folder = DocumentsContract.buildTreeDocumentUri(AUTHORITY, phone.name)
+        val images = GalleryImages(context)
+        val pair = images.list(folder).single { it.primary.name == jpeg.name }
+        val ratings = GalleryRatings.get(context)
+        ratings.toggleRating(folder, pair, 4).await()
+        val exporter = JpegEditExport(context)
+
+        val failure = runCatching { exporter.saveCopy(folder, pair.primary.uri, 1) }.exceptionOrNull()
+        assertTrue(failure is IOException)
+        assertEquals(setOf("_selected", "PAIR-EDITED.RAF", "PAIR-EDITED (1).JPG"), phone.list().orEmpty().toSet())
+        damageStage = false
+        val first = exporter.saveCopy(folder, pair.primary.uri, 1)
+        val second = exporter.saveCopy(folder, pair.primary.uri, 1)
+        assertEquals("pair-edited (2).jpg", first)
+        assertEquals("pair-edited (3).jpg", second)
+        assertEquals("original RAW", raw.readText())
+        assertArrayEquals(jpegBytes, jpeg.readBytes())
+
+        val output = phone.resolve(first)
+        val copyBitmap = requireNotNull(BitmapFactory.decodeFile(output.absolutePath))
+        assertEquals(64, copyBitmap.width)
+        assertEquals(3000, copyBitmap.height)
+        assertTrue(Color.blue(copyBitmap.getPixel(32, 100)) > 220)
+        assertTrue(Color.red(copyBitmap.getPixel(32, 2900)) > 220)
+        assertTrue(copyBitmap.colorSpace?.isSrgb == true)
+        val metadata = ExifInterface(output)
+        assertEquals(ExifInterface.ORIENTATION_NORMAL, metadata.getAttributeInt(ExifInterface.TAG_ORIENTATION, 0))
+        assertEquals(64, metadata.getAttributeInt(ExifInterface.TAG_PIXEL_X_DIMENSION, 0))
+        assertEquals(3000, metadata.getAttributeInt(ExifInterface.TAG_PIXEL_Y_DIMENSION, 0))
+        assertEquals(originalDate, metadata.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL))
+        assertEquals("-06:00", metadata.getAttribute(ExifInterface.TAG_OFFSET_TIME_ORIGINAL))
+        assertEquals("FUJIFILM", metadata.getAttribute(ExifInterface.TAG_MAKE))
+        assertArrayEquals(doubleArrayOf(41.5, -87.5), metadata.latLong, 0.0001)
+        assertFalse(metadata.hasThumbnail())
+
+        val gallery = ratings.applyTo(folder, images.list(folder))
+        val source = gallery.single { it.primary.name == jpeg.name }
+        assertEquals(raw.name, source.rawAlternative?.name)
+        assertEquals(4, source.rating)
+        assertTrue(source.selected)
+        for (name in listOf(first, second)) {
+            val copy = gallery.single { it.primary.name == name }
+            assertEquals(GalleryFolder.ACTIVE, copy.cullingFolder)
+            assertEquals(null, copy.rating)
+            assertEquals(null, copy.rawAlternative)
         }
     }
 

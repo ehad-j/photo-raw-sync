@@ -115,13 +115,6 @@ class ImageViewerActivity : AppCompatActivity() {
         jpegEdit = findViewById(
             if (resources.getBoolean(R.bool.viewer_edit_in_toolbar)) R.id.viewer_edit else R.id.viewer_edit_overlay
         )
-        jpegEdit.setOnClickListener {
-            val media = currentVersion?.takeIf { it.canEditJpeg } ?: return@setOnClickListener
-            val item = currentItem ?: return@setOnClickListener
-            if (viewerSession.isChanging(item) || supportFragmentManager.isStateSaved) return@setOnClickListener
-            viewerMenu.close()
-            JpegEditorDialog.create(media).showNow(supportFragmentManager, JpegEditorDialog.TAG)
-        }
         val dismissMenuOnBack = object : OnBackPressedCallback(false) {
             override fun handleOnBackPressed() = viewerMenu.close()
         }
@@ -141,6 +134,13 @@ class ImageViewerActivity : AppCompatActivity() {
             return
         }
 
+        jpegEdit.setOnClickListener {
+            val media = currentVersion?.takeIf { it.canEditJpeg } ?: return@setOnClickListener
+            val item = currentItem ?: return@setOnClickListener
+            if (viewerSession.isChanging(item) || supportFragmentManager.isStateSaved) return@setOnClickListener
+            viewerMenu.close()
+            JpegEditorDialog.create(folder, media).showNow(supportFragmentManager, JpegEditorDialog.TAG)
+        }
         findViewById<View>(R.id.viewer_more).setOnClickListener { toggleMenu(folder) }
         ratingEditorOpen = savedInstanceState?.getBoolean(RATING_EDITOR_OPEN)
             ?: (gallerySelection.folder != GalleryFolder.ACTIVE)

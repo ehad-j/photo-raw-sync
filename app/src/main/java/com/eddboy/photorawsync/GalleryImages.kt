@@ -184,7 +184,7 @@ internal class GalleryImages(private val context: Context) {
         croppedThumbnail: Boolean = false,
         jpegOnly: Boolean = false
     ): Bitmap = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
-            if (jpegOnly && info.mimeType != "image/jpeg") throw IOException("Expected a JPEG")
+            if (jpegOnly) decoder.configureJpegEditorDecode(info)
             val size = info.size
             if (edge == null) {
                 val bytesPerPixel = if (info.colorSpace?.isWideGamut == true) 8 else 4

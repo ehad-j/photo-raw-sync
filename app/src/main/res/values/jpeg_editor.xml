@@ -8,4 +8,10 @@
     <string name="jpeg_editor_keep_editing">Keep editing</string>
     <string name="jpeg_editor_discard">Discard</string>
     <string name="jpeg_editor_cancel">Cancel</string>
+    <string name="jpeg_editor_save_copy">Save as copy</string>
+    <string name="jpeg_editor_saving_copy">Saving JPEG copy…</string>
+    <string name="jpeg_editor_copy_saved">Saved %1$s</string>
+    <string name="jpeg_editor_copy_failed">Couldn’t save the JPEG copy. Try again.</string>
+    <string name="jpeg_editor_copy_too_large">This JPEG is too large to export at full resolution on this device.</string>
+    <string name="jpeg_editor_copy_access_lost">Couldn’t access the JPEG or the phone folder.</string>
 </resources>
