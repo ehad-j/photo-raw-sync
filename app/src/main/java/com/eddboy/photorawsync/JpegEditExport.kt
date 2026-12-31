@@ -1,12 +1,10 @@
 package com.eddboy.photorawsync
 
-import android.app.ActivityManager
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ColorSpace
 import android.graphics.ImageDecoder
-import android.graphics.Matrix
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
@@ -26,8 +24,6 @@ internal class JpegReplaceUnsupported : IOException("The phone folder does not s
 internal data class JpegEditTarget(val uri: Uri, val name: String, val location: GalleryFolder)
 internal data class JpegEditPreview(val bitmap: Bitmap, val digest: String)
 
-internal fun jpegRotation(quarterTurns: Int): Matrix = Matrix().apply { setRotate(quarterTurns * 90f) }
-
 internal fun ImageDecoder.configureJpegEditorDecode(info: ImageDecoder.ImageInfo) {
     if (info.mimeType != "image/jpeg") throw IOException("Expected a JPEG")
     setTargetColorSpace(ColorSpace.get(ColorSpace.Named.SRGB))
@@ -36,10 +32,7 @@ internal fun ImageDecoder.configureJpegEditorDecode(info: ImageDecoder.ImageInfo
 internal class JpegEditExport(private val context: Context) {
     private val resolver = context.contentResolver
     private val documents = FolderDocuments(resolver)
-    private val memoryBudget = minOf(
-        (context.getSystemService(ActivityManager::class.java)?.memoryClass ?: 128) * MIB * 4 / 5,
-        256 * MIB
-    )
+    private val pixelBudget = jpegEditPixelBudget(context)
 
     suspend fun preview(folder: Uri, uri: Uri): JpegEditPreview? = withContext(Dispatchers.IO) {
         try {
@@ -55,24 +48,28 @@ internal class JpegEditExport(private val context: Context) {
         }
     }
 
-    suspend fun saveCopy(folder: Uri, uri: Uri, quarterTurns: Int, expectedDigest: String? = null): String =
-        withContext(Dispatchers.IO) {
-            destinationOperations.withLock {
-                GalleryFileReplacement(context).recoverLocked(folder)
-                val source = jpegDocument(folder, uri)
-                withRendered(source, quarterTurns, expectedDigest) { rendered, _ ->
-                    val parent = DocumentsContract.getTreeDocumentId(folder)
-                    val desired = "${source.name.substringBeforeLast('.')}-edited.jpg"
-                    val name = availableStandaloneJpegName(desired, documents.children(folder, parent))
-                    publishStandaloneJpeg(resolver, folder, parent, name, rendered)
-                }
+    suspend fun saveCopy(
+        folder: Uri,
+        uri: Uri,
+        operations: List<JpegEditOperation>,
+        expectedDigest: String? = null
+    ): String = withContext(Dispatchers.IO) {
+        destinationOperations.withLock {
+            GalleryFileReplacement(context).recoverLocked(folder)
+            val source = jpegDocument(folder, uri)
+            withRendered(source, operations, expectedDigest) { rendered, _ ->
+                val parent = DocumentsContract.getTreeDocumentId(folder)
+                val desired = "${source.name.substringBeforeLast('.')}-edited.jpg"
+                val name = availableStandaloneJpegName(desired, documents.children(folder, parent))
+                publishStandaloneJpeg(resolver, folder, parent, name, rendered)
             }
         }
+    }
 
     suspend fun replace(
         folder: Uri,
         target: JpegEditTarget,
-        quarterTurns: Int,
+        operations: List<JpegEditOperation>,
         expectedDigest: String
     ): MediaDocument = withContext(Dispatchers.IO) {
         destinationOperations.withLock {
@@ -91,7 +88,7 @@ internal class JpegEditExport(private val context: Context) {
             val requiredFlags = Document.FLAG_SUPPORTS_RENAME or Document.FLAG_SUPPORTS_DELETE
             if (source.flags and requiredFlags != requiredFlags) throw JpegReplaceUnsupported()
 
-            withRendered(source, quarterTurns, expectedDigest) { rendered, digest ->
+            withRendered(source, operations, expectedDigest) { rendered, digest ->
                 val file = GalleryFileReplacement.Replacement("jpeg", source.name, source, digest, "image/jpeg") { output ->
                     rendered.inputStream().use { it.copyTo(output) }
                 }
@@ -105,14 +102,14 @@ internal class JpegEditExport(private val context: Context) {
 
     private suspend fun <T> withRendered(
         source: MediaDocument,
-        quarterTurns: Int,
+        operations: List<JpegEditOperation>,
         expectedDigest: String?,
         use: suspend (File, String) -> T
     ): T = withSnapshot(source) { original, digest ->
         if (expectedDigest != null && expectedDigest != digest) throw JpegSourceChanged()
         val rendered = File.createTempFile("jpeg-edit-", ".jpg", context.cacheDir)
         try {
-            render(original, quarterTurns, rendered)
+            render(original, operations, rendered)
             use(rendered, digest)
         } finally {
             rendered.delete()
@@ -129,18 +126,18 @@ internal class JpegEditExport(private val context: Context) {
         }
     }
 
-    private suspend fun render(original: File, quarterTurns: Int, target: File) {
+    private suspend fun render(original: File, operations: List<JpegEditOperation>, target: File) {
         try {
             val source = ImageDecoder.decodeBitmap(ImageDecoder.createSource(original)) { decoder, info, _ ->
                 decoder.configureJpegEditorDecode(info)
                 decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
                 // Allow for a full-size source and a second buffer during orientation or rotation.
                 val pixels = info.size.width.toLong() * info.size.height
-                if (pixels > memoryBudget / 8) throw JpegExportTooLarge()
+                if (pixels > pixelBudget) throw JpegExportTooLarge()
             }
             val result = try {
                 currentCoroutineContext().ensureActive()
-                Bitmap.createBitmap(source, 0, 0, source.width, source.height, jpegRotation(quarterTurns), false)
+                renderJpegEdit(source, operations, pixelBudget)
             } catch (error: Throwable) {
                 source.recycle()
                 throw error
@@ -190,7 +187,6 @@ internal class JpegEditExport(private val context: Context) {
     }
 
     private companion object {
-        const val MIB = 1024L * 1024
         val captureTags = listOf(
             ExifInterface.TAG_MAKE, ExifInterface.TAG_MODEL,
             ExifInterface.TAG_LENS_MAKE, ExifInterface.TAG_LENS_MODEL,

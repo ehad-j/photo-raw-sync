@@ -9,16 +9,20 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.RectF
 import android.os.CancellationSignal
 import android.os.Looper
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import android.provider.DocumentsProvider
+import android.view.MotionEvent
 import android.view.View
 import android.widget.ImageView
 import androidx.appcompat.app.AlertDialog
 import androidx.exifinterface.media.ExifInterface
+import androidx.fragment.app.FragmentActivity
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.navigation.NavigationBarView
 import kotlinx.coroutines.delay
@@ -47,6 +51,7 @@ import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.abs
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -455,6 +460,10 @@ class MediaImporterTest {
             val rotate = editor.requireView().requireViewById<View>(R.id.jpeg_editor_rotate)
             await { rotate.isEnabled }
             rotate.performClick()
+            val preview = editor.requireView().requireViewById<ImageView>(R.id.jpeg_editor_preview)
+            assertEquals(32, preview.drawable?.intrinsicWidth)
+            assertEquals(64, preview.drawable?.intrinsicHeight)
+            assertTrue(editor.requireView().requireViewById<View>(R.id.jpeg_editor_undo).isEnabled)
 
             val state = manager.saveFragmentInstanceState(editor)
             editor.dismiss()
@@ -464,12 +473,9 @@ class MediaImporterTest {
             restored.showNow(manager, JpegEditorDialog.TAG)
             val view = restored.requireView()
             await { view.requireViewById<View>(R.id.jpeg_editor_rotate).isEnabled }
-            val preview = view.requireViewById<ImageView>(R.id.jpeg_editor_preview)
-            preview.layout(0, 0, 320, 480)
-            val direction = floatArrayOf(1f, 0f)
-            preview.imageMatrix.mapVectors(direction)
-            assertEquals(0f, direction[0], 0.001f)
-            assertTrue(direction[1] > 0f)
+            val restoredPreview = view.requireViewById<ImageView>(R.id.jpeg_editor_preview)
+            assertEquals(32, restoredPreview.drawable?.intrinsicWidth)
+            assertEquals(64, restoredPreview.drawable?.intrinsicHeight)
 
             view.requireViewById<View>(R.id.jpeg_editor_cancel).performClick()
             val discard = ShadowDialog.getLatestDialog() as AlertDialog
@@ -479,9 +485,12 @@ class MediaImporterTest {
 
             edit.performClick()
             val export = manager.findFragmentByTag(JpegEditorDialog.TAG) as JpegEditorDialog
-            val save = export.requireView().requireViewById<View>(R.id.jpeg_editor_save_copy)
-            await { save.isEnabled }
-            export.requireView().requireViewById<View>(R.id.jpeg_editor_rotate).performClick()
+            val exportView = export.requireView()
+            val save = exportView.requireViewById<View>(R.id.jpeg_editor_save_copy)
+            await { exportView.requireViewById<View>(R.id.jpeg_editor_rotate).isEnabled }
+            assertFalse(save.isEnabled)
+            exportView.requireViewById<View>(R.id.jpeg_editor_rotate).performClick()
+            assertTrue(save.isEnabled)
             save.performClick()
             await { !export.isAdded }
             assertTrue(phone.resolve("pair-edited.jpg").isFile)
@@ -553,12 +562,12 @@ class MediaImporterTest {
         ratings.toggleRating(folder, pair, 4).await()
         val exporter = JpegEditExport(context)
 
-        val failure = runCatching { exporter.saveCopy(folder, pair.primary.uri, 1) }.exceptionOrNull()
+        val failure = runCatching { exporter.saveCopy(folder, pair.primary.uri, listOf(JpegEditOperation.RotateQuarter)) }.exceptionOrNull()
         assertTrue(failure is IOException)
         assertEquals(setOf("_selected", "PAIR-EDITED.RAF", "PAIR-EDITED (1).JPG"), phone.list().orEmpty().toSet())
         damageStage = false
-        val first = exporter.saveCopy(folder, pair.primary.uri, 1)
-        val second = exporter.saveCopy(folder, pair.primary.uri, 1)
+        val first = exporter.saveCopy(folder, pair.primary.uri, listOf(JpegEditOperation.RotateQuarter))
+        val second = exporter.saveCopy(folder, pair.primary.uri, listOf(JpegEditOperation.RotateQuarter))
         assertEquals("pair-edited (2).jpg", first)
         assertEquals("pair-edited (3).jpg", second)
         assertEquals("original RAW", raw.readText())
@@ -624,7 +633,12 @@ class MediaImporterTest {
         val export = JpegEditExport(context)
         suspend fun rotateOnce(file: MediaDocument): MediaDocument {
             val digest = fingerprintMedia(context.contentResolver, file)
-            return export.replace(folder, JpegEditTarget(file.uri, file.name, file.galleryFolder), 1, digest)
+            return export.replace(
+                folder,
+                JpegEditTarget(file.uri, file.name, file.galleryFolder),
+                listOf(JpegEditOperation.RotateQuarter),
+                digest
+            )
         }
 
         val first = rotateOnce(archived.primary)
@@ -684,12 +698,12 @@ class MediaImporterTest {
         val changed = original.copyOf().apply { this[lastIndex - 2] = (this[lastIndex - 2].toInt() xor 1).toByte() }
         jpeg.writeBytes(changed)
         assertTrue(jpeg.setLastModified(file.modified))
-        assertTrue(runCatching { export.replace(folder, target, 1, digest) }.exceptionOrNull() is JpegSourceChanged)
+        assertTrue(runCatching { export.replace(folder, target, listOf(JpegEditOperation.RotateQuarter), digest) }.exceptionOrNull() is JpegSourceChanged)
         assertArrayEquals(changed, jpeg.readBytes())
         assertEquals(setOf(jpeg.name), phone.list().orEmpty().toSet())
         jpeg.writeBytes(original)
 
-        assertTrue(runCatching { export.replace(folder, target, 1, digest) }.exceptionOrNull() is IOException)
+        assertTrue(runCatching { export.replace(folder, target, listOf(JpegEditOperation.RotateQuarter), digest) }.exceptionOrNull() is IOException)
         val backup = phone.listFiles().orEmpty().single { it.name.endsWith(".backup") }
         assertArrayEquals(original, backup.readBytes())
         assertFalse(jpeg.exists())
@@ -702,7 +716,7 @@ class MediaImporterTest {
 
         blockPublish = false
         blockCleanup = true
-        assertTrue(runCatching { export.replace(folder, target, 1, digest) }.exceptionOrNull() is IOException)
+        assertTrue(runCatching { export.replace(folder, target, listOf(JpegEditOperation.RotateQuarter), digest) }.exceptionOrNull() is IOException)
         assertEquals(32, BitmapFactory.decodeFile(jpeg.path).width)
         assertArrayEquals(original, phone.listFiles().orEmpty().single { it.name.endsWith(".backup") }.readBytes())
 
@@ -711,6 +725,276 @@ class MediaImporterTest {
         assertEquals(jpeg.name, saved.name)
         assertEquals(32, BitmapFactory.decodeFile(jpeg.path).width)
         assertEquals(setOf(jpeg.name), phone.list().orEmpty().toSet())
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun cropFlipAndStraightenMatchThePreviewOnPortraitDecodes() = runBlocking {
+        verifyGeometryFixture(Bitmap.createBitmap(64, 32, Bitmap.Config.ARGB_8888))
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun cropFlipAndStraightenMatchThePreviewOnLandscapeDecodes() = runBlocking {
+        verifyGeometryFixture(Bitmap.createBitmap(32, 64, Bitmap.Config.ARGB_8888))
+    }
+
+    /**
+     * Both fixtures carry EXIF ROTATE_90, so the landscape file decodes portrait and the
+     * portrait file decodes landscape. Preview and export framing must agree on both.
+     */
+    private suspend fun verifyGeometryFixture(source: Bitmap) {
+        val context = RuntimeEnvironment.getApplication()
+        val sourceWidth = source.width
+        val sourceHeight = source.height
+        val phone = files.newFolder(
+            if (sourceWidth > sourceHeight) "jpeg-geometry-landscape" else "jpeg-geometry-portrait"
+        )
+        val jpeg = phone.resolve("frame.JPG")
+        val width = sourceWidth.toFloat()
+        val height = sourceHeight.toFloat()
+        Canvas(source).apply {
+            drawRect(0f, 0f, width / 2, height / 2, Paint().apply { color = Color.RED })
+            drawRect(width / 2, 0f, width, height / 2, Paint().apply { color = Color.GREEN })
+            drawRect(0f, height / 2, width / 2, height, Paint().apply { color = Color.BLUE })
+            drawRect(width / 2, height / 2, width, height, Paint().apply { color = Color.YELLOW })
+        }
+        jpeg.outputStream().use { assertTrue(source.compress(Bitmap.CompressFormat.JPEG, 95, it)) }
+        ExifInterface(jpeg).apply {
+            setAttribute(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_ROTATE_90.toString())
+            saveAttributes()
+        }
+        source.recycle()
+        registerTestDocuments(context)
+        val folder = DocumentsContract.buildTreeDocumentUri(AUTHORITY, phone.name)
+        val file = GalleryImages(context).list(folder).single().primary
+        val digest = fingerprintMedia(context.contentResolver, file)
+        val export = JpegEditExport(context)
+
+        // EXIF orientation is applied while decoding, swapping the source dimensions.
+        val preview = requireNotNull(GalleryImages(context).jpegEditorPreview(jpeg))
+        assertEquals(sourceHeight, preview.width)
+        assertEquals(sourceWidth, preview.height)
+        val operations = listOf(
+            JpegEditOperation.Crop(RectF(0f, 0.5f, 1f, 1f)),
+            JpegEditOperation.FlipHorizontal,
+            JpegEditOperation.RotateQuarter,
+            JpegEditOperation.Straighten(15f)
+        )
+        val copyName = export.saveCopy(folder, file.uri, operations)
+        val expected = renderJpegEdit(preview, operations, Long.MAX_VALUE)
+        val actual = requireNotNull(BitmapFactory.decodeFile(phone.resolve(copyName).absolutePath))
+        assertEquals(expected.width, actual.width)
+        assertEquals(expected.height, actual.height)
+        // Compare downsampled summaries by mean channel difference so JPEG ringing near adjusted
+        // edges cannot fail the comparison, while any framing shift still would.
+        val expectedSummary = summarise(expected)
+        val actualSummary = summarise(actual)
+        var difference = 0L
+        for (y in 0 until SUMMARY_EDGE) {
+            for (x in 0 until SUMMARY_EDGE) {
+                val exported = actualSummary.getPixel(x, y)
+                val previewed = expectedSummary.getPixel(x, y)
+                difference += abs(Color.red(previewed) - Color.red(exported))
+                difference += abs(Color.green(previewed) - Color.green(exported))
+                difference += abs(Color.blue(previewed) - Color.blue(exported))
+            }
+        }
+        expectedSummary.recycle()
+        actualSummary.recycle()
+        expected.recycle()
+        actual.recycle()
+        assertTrue(
+            "Preview and export framings differ by $difference",
+            difference < 12.0 * SUMMARY_EDGE * SUMMARY_EDGE * 3
+        )
+
+        val replaced = export.replace(
+            folder,
+            JpegEditTarget(file.uri, file.name, file.galleryFolder),
+            listOf(operations.first()),
+            digest
+        )
+        assertEquals("frame.JPG", replaced.name)
+        val cropped = requireNotNull(BitmapFactory.decodeFile(phone.resolve("frame.JPG").absolutePath))
+        assertEquals(sourceHeight, cropped.width)
+        assertEquals(sourceWidth / 2, cropped.height)
+        // The bottom half of the decoded frame holds the yellow and green quadrants.
+        val sample = cropped.getPixel(4, 4)
+        assertTrue(Color.red(sample) > 200 && Color.green(sample) > 200 && Color.blue(sample) < 100)
+        cropped.recycle()
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun straightenExpandsTheCanvasAndFillsNewCornersWhite() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val phone = files.newFolder("jpeg-straighten")
+        val jpeg = phone.resolve("tilt.jpeg")
+        val red = Bitmap.createBitmap(64, 32, Bitmap.Config.ARGB_8888)
+        red.eraseColor(Color.RED)
+        jpeg.outputStream().use { assertTrue(red.compress(Bitmap.CompressFormat.JPEG, 95, it)) }
+        red.recycle()
+        registerTestDocuments(context)
+        val folder = DocumentsContract.buildTreeDocumentUri(AUTHORITY, phone.name)
+        val file = GalleryImages(context).list(folder).single().primary
+        val digest = fingerprintMedia(context.contentResolver, file)
+        val saved = JpegEditExport(context).replace(
+            folder,
+            JpegEditTarget(file.uri, file.name, file.galleryFolder),
+            listOf(JpegEditOperation.Straighten(30f)),
+            digest
+        )
+        assertEquals("tilt.jpeg", saved.name)
+        val output = requireNotNull(BitmapFactory.decodeFile(phone.resolve(saved.name).absolutePath))
+        assertEquals(72, output.width)
+        assertEquals(60, output.height)
+        val corner = output.getPixel(0, 0)
+        assertTrue(Color.red(corner) > 230 && Color.green(corner) > 230 && Color.blue(corner) > 230)
+        val center = output.getPixel(36, 30)
+        assertTrue(Color.red(center) > 200 && Color.green(center) < 60 && Color.blue(center) < 60)
+        val metadata = ExifInterface(phone.resolve(saved.name))
+        assertEquals(ExifInterface.ORIENTATION_NORMAL, metadata.getAttributeInt(ExifInterface.TAG_ORIENTATION, 0))
+        output.recycle()
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun jpegEditorUndoAndResetRestoreEarlierStates() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val phone = files.newFolder("jpeg-history")
+        val jpeg = phone.resolve("frame.JPG")
+        val bitmap = Bitmap.createBitmap(64, 32, Bitmap.Config.ARGB_8888)
+        jpeg.outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it)) }
+        bitmap.recycle()
+        registerTestDocuments(context)
+        val folder = DocumentsContract.buildTreeDocumentUri(AUTHORITY, phone.name)
+        val file = GalleryImages(context).list(folder).single().primary
+        val controller = Robolectric.buildActivity(FragmentActivity::class.java)
+        val activity = controller.setup().get()
+        val manager = activity.supportFragmentManager
+        suspend fun await(condition: () -> Boolean) = withTimeout(5.seconds) {
+            while (!condition()) {
+                shadowOf(Looper.getMainLooper()).idle()
+                delay(10.milliseconds)
+            }
+        }
+        try {
+            val editor = JpegEditorDialog.create(folder, file)
+            editor.showNow(manager, JpegEditorDialog.TAG)
+            val view = editor.requireView()
+            val preview = view.requireViewById<ImageView>(R.id.jpeg_editor_preview)
+            val saveCopy = view.requireViewById<View>(R.id.jpeg_editor_save_copy)
+            await { view.requireViewById<View>(R.id.jpeg_editor_rotate).isEnabled }
+            assertFalse(saveCopy.isEnabled)
+
+            view.requireViewById<View>(R.id.jpeg_editor_rotate).performClick()
+            assertEquals(32, preview.drawable?.intrinsicWidth)
+            assertEquals(64, preview.drawable?.intrinsicHeight)
+
+            view.requireViewById<View>(R.id.jpeg_editor_crop).performClick()
+            preview.layout(0, 0, 320, 480)
+            val overlay = view.requireViewById<CropOverlayView>(R.id.jpeg_editor_crop_overlay)
+            overlay.setCropRectNormalized(RectF(0f, 0f, 1f, 0.5f))
+            view.requireViewById<View>(R.id.jpeg_editor_crop_apply).performClick()
+            assertEquals(32, preview.drawable?.intrinsicWidth)
+            assertEquals(32, preview.drawable?.intrinsicHeight)
+
+            view.requireViewById<View>(R.id.jpeg_editor_flip).performClick()
+            assertTrue(saveCopy.isEnabled)
+
+            saveCopy.performClick()
+            await { !editor.isAdded }
+            val copy = requireNotNull(BitmapFactory.decodeFile(phone.resolve("frame-edited.jpg").absolutePath))
+            assertEquals(32, copy.width)
+            assertEquals(32, copy.height)
+            copy.recycle()
+
+            val second = JpegEditorDialog.create(folder, file)
+            second.showNow(manager, JpegEditorDialog.TAG)
+            val secondView = second.requireView()
+            val secondPreview = secondView.requireViewById<ImageView>(R.id.jpeg_editor_preview)
+            val secondSave = secondView.requireViewById<View>(R.id.jpeg_editor_save_copy)
+            await { secondView.requireViewById<View>(R.id.jpeg_editor_rotate).isEnabled }
+            val undo = secondView.requireViewById<View>(R.id.jpeg_editor_undo)
+            val reset = secondView.requireViewById<View>(R.id.jpeg_editor_reset)
+            assertFalse(undo.isEnabled)
+            assertFalse(reset.isEnabled)
+
+            secondView.requireViewById<View>(R.id.jpeg_editor_rotate).performClick()
+            assertEquals(32, secondPreview.drawable?.intrinsicWidth)
+            assertTrue(undo.isEnabled)
+            undo.performClick()
+            assertEquals(64, secondPreview.drawable?.intrinsicWidth)
+            assertEquals(32, secondPreview.drawable?.intrinsicHeight)
+            assertFalse(secondSave.isEnabled)
+            assertFalse(undo.isEnabled)
+            assertFalse(reset.isEnabled)
+
+            secondView.requireViewById<View>(R.id.jpeg_editor_rotate).performClick()
+            assertEquals(32, secondPreview.drawable?.intrinsicWidth)
+            reset.performClick()
+            assertEquals(64, secondPreview.drawable?.intrinsicWidth)
+            assertEquals(32, secondPreview.drawable?.intrinsicHeight)
+            assertFalse(secondSave.isEnabled)
+            second.dismiss()
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun cropOverlayClampsDragsAndHonoursTheRatioLock() {
+        val context = RuntimeEnvironment.getApplication()
+        val overlay = CropOverlayView(context)
+        overlay.setImageRect(RectF(0f, 0f, 200f, 400f))
+
+        touch(overlay, MotionEvent.ACTION_DOWN, 200f, 200f)
+        touch(overlay, MotionEvent.ACTION_MOVE, 500f, 200f)
+        touch(overlay, MotionEvent.ACTION_UP, 500f, 200f)
+        val dragged = overlay.normalizedCrop()
+        assertEquals(0f, dragged.left, 0.001f)
+        assertEquals(1f, dragged.right, 0.001f)
+
+        overlay.setRatio(1f)
+        val square = overlay.normalizedCrop()
+        assertEquals(0f, square.left, 0.001f)
+        assertEquals(0.25f, square.top, 0.001f)
+        assertEquals(1f, square.right, 0.001f)
+        assertEquals(0.75f, square.bottom, 0.001f)
+
+        touch(overlay, MotionEvent.ACTION_DOWN, 200f, 300f)
+        touch(overlay, MotionEvent.ACTION_MOVE, 100f, 250f)
+        touch(overlay, MotionEvent.ACTION_UP, 100f, 250f)
+        val corner = overlay.normalizedCrop()
+        assertEquals(1f, (corner.right - corner.left) * 200f / ((corner.bottom - corner.top) * 400f), 0.001f)
+        assertEquals(0f, corner.left, 0.001f)
+        assertEquals(0.25f, corner.top, 0.001f)
+
+        touch(overlay, MotionEvent.ACTION_DOWN, 50f, 150f)
+        touch(overlay, MotionEvent.ACTION_MOVE, 500f, 500f)
+        touch(overlay, MotionEvent.ACTION_UP, 500f, 500f)
+        val moved = overlay.normalizedCrop()
+        assertEquals(0.5f, moved.left, 0.001f)
+        assertEquals(0.75f, moved.top, 0.001f)
+        assertEquals(1f, moved.right, 0.001f)
+        assertEquals(1f, moved.bottom, 0.001f)
+    }
+
+    private fun touch(view: View, action: Int, x: Float, y: Float) {
+        val now = SystemClock.uptimeMillis()
+        val event = MotionEvent.obtain(now, now, action, x, y, 0)
+        view.dispatchTouchEvent(event)
+        event.recycle()
+    }
+
+    private fun summarise(bitmap: Bitmap): Bitmap {
+        val edge = SUMMARY_EDGE.toFloat()
+        val summary = Bitmap.createBitmap(SUMMARY_EDGE, SUMMARY_EDGE, Bitmap.Config.ARGB_8888)
+        Canvas(summary).drawBitmap(
+            bitmap, null, RectF(0f, 0f, edge, edge), Paint(Paint.FILTER_BITMAP_FLAG)
+        )
+        return summary
     }
 
     private fun writeTestJpeg(file: File) {
@@ -1652,5 +1936,6 @@ class MediaImporterTest {
 
     companion object {
         private const val AUTHORITY = "com.eddboy.photorawsync.test.documents"
+        private const val SUMMARY_EDGE = 24
     }
 }

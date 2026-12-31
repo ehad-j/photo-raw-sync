@@ -3,6 +3,7 @@ package com.eddboy.photorawsync
 import android.app.Dialog
 import android.content.Context
 import android.database.sqlite.SQLiteException
+import android.graphics.Bitmap
 import android.graphics.Matrix
 import android.graphics.RectF
 import android.net.Uri
@@ -10,6 +11,7 @@ import android.os.Bundle
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
@@ -28,7 +30,9 @@ import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
+import com.google.android.material.button.MaterialButtonToggleGroup
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.slider.Slider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -40,11 +44,21 @@ internal val MediaDocument.canEditJpeg: Boolean
     get() = !isVideo && !isRaw && (isJpeg || mime.equals("image/jpeg", ignoreCase = true))
 
 internal class JpegEditorDialog : DialogFragment(R.layout.dialog_jpeg_editor) {
-    private var quarterTurns = 0
+    private enum class ToolMode { NONE, CROP, STRAIGHTEN }
+
+    private val operations = mutableListOf<JpegEditOperation>()
     private val saveSession by lazy { ViewModelProvider(this)[JpegSaveSession::class.java] }
     private lateinit var target: JpegEditTarget
     private var sourceDigest: String? = null
     private var discardDialog: AlertDialog? = null
+    private var previewSource: Bitmap? = null
+    private var previewShown: Bitmap? = null
+    private var toolMode = ToolMode.NONE
+    private var cropDraft: RectF? = null
+    private var cropRatioPending = false
+    private var pendingRatio = R.id.jpeg_editor_ratio_original
+    private var pendingAngle = 0f
+    private var exitToolMode: (() -> Unit)? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -55,7 +69,16 @@ internal class JpegEditorDialog : DialogFragment(R.layout.dialog_jpeg_editor) {
             GalleryFolder.fromName(args.getString(LOCATION))
         )
         sourceDigest = savedInstanceState?.getString(SOURCE_DIGEST)
-        quarterTurns = savedInstanceState?.getInt(ROTATION) ?: 0
+        savedInstanceState?.getStringArrayList(OPERATIONS)
+            ?.mapNotNull(::decodeJpegOperation)
+            ?.let(operations::addAll)
+        toolMode = savedInstanceState?.getString(TOOL_MODE)?.let { name ->
+            runCatching { ToolMode.valueOf(name) }.getOrNull()
+        } ?: ToolMode.NONE
+        savedInstanceState?.getFloatArray(CROP_DRAFT)?.takeIf { it.size == 4 }
+            ?.let { cropDraft = RectF(it[0], it[1], it[2], it[3]) }
+        pendingRatio = savedInstanceState?.getInt(PENDING_RATIO) ?: R.id.jpeg_editor_ratio_original
+        pendingAngle = savedInstanceState?.getFloat(PENDING_ANGLE) ?: 0f
         isCancelable = false
     }
 
@@ -79,21 +102,49 @@ internal class JpegEditorDialog : DialogFragment(R.layout.dialog_jpeg_editor) {
 
         val folder = checkNotNull(requireArguments().getString(DESTINATION)).toUri()
         val preview = view.findViewById<ImageView>(R.id.jpeg_editor_preview)
+        val overlay = view.findViewById<CropOverlayView>(R.id.jpeg_editor_crop_overlay)
         val loading = view.findViewById<View>(R.id.jpeg_editor_loading)
+        val normalControls = view.findViewById<LinearLayout>(R.id.jpeg_editor_normal_controls)
+        val cropControls = view.findViewById<LinearLayout>(R.id.jpeg_editor_crop_controls)
+        val straightenControls = view.findViewById<LinearLayout>(R.id.jpeg_editor_straighten_controls)
         val rotate = view.findViewById<View>(R.id.jpeg_editor_rotate)
+        val crop = view.findViewById<View>(R.id.jpeg_editor_crop)
+        val flip = view.findViewById<View>(R.id.jpeg_editor_flip)
+        val straighten = view.findViewById<View>(R.id.jpeg_editor_straighten)
+        val undo = view.findViewById<View>(R.id.jpeg_editor_undo)
+        val reset = view.findViewById<View>(R.id.jpeg_editor_reset)
         val copy = view.findViewById<View>(R.id.jpeg_editor_save_copy)
         val save = view.findViewById<View>(R.id.jpeg_editor_save)
         val cancel = view.findViewById<View>(R.id.jpeg_editor_cancel)
+        val ratios = view.findViewById<MaterialButtonToggleGroup>(R.id.jpeg_editor_crop_ratios)
+        val cropCancel = view.findViewById<View>(R.id.jpeg_editor_crop_cancel)
+        val cropApply = view.findViewById<View>(R.id.jpeg_editor_crop_apply)
+        val slider = view.findViewById<Slider>(R.id.jpeg_editor_straighten_slider)
+        val straightenCancel = view.findViewById<View>(R.id.jpeg_editor_straighten_cancel)
+        val straightenApply = view.findViewById<View>(R.id.jpeg_editor_straighten_apply)
         val status = view.findViewById<TextView>(R.id.jpeg_editor_save_status)
         val context = requireContext().applicationContext
+        slider.valueFrom = STRAIGHTEN_RANGE_MIN
+        slider.valueTo = STRAIGHTEN_RANGE_MAX
+        slider.stepSize = STRAIGHTEN_STEP
         var previewReady = false
 
-        fun showSaveState(state: JpegSaveState?) {
+        fun refreshControls() {
+            val state = saveSession.state.value
             val saving = state is JpegSaveState.Saving
-            rotate.isEnabled = previewReady && !saving
-            copy.isEnabled = previewReady && !saving
-            save.isEnabled = previewReady && !saving && quarterTurns != 0
+            val idle = previewReady && !saving && toolMode == ToolMode.NONE
+            rotate.isEnabled = idle
+            crop.isEnabled = idle
+            flip.isEnabled = idle
+            straighten.isEnabled = idle
+            undo.isEnabled = idle && operations.isNotEmpty()
+            reset.isEnabled = idle && operations.isNotEmpty()
+            copy.isEnabled = idle && operations.isNotEmpty()
+            save.isEnabled = idle && operations.isNotEmpty()
             cancel.isEnabled = !saving
+            normalControls.isVisible = toolMode == ToolMode.NONE
+            cropControls.isVisible = toolMode == ToolMode.CROP
+            straightenControls.isVisible = toolMode == ToolMode.STRAIGHTEN
             val message = when (state) {
                 is JpegSaveState.Saving -> if (state.overwrite) R.string.jpeg_editor_saving else R.string.jpeg_editor_saving_copy
                 is JpegSaveState.Failed -> state.message
@@ -103,22 +154,191 @@ internal class JpegEditorDialog : DialogFragment(R.layout.dialog_jpeg_editor) {
             message?.let(status::setText)
         }
 
+        fun displayedImageRect(): RectF {
+            val drawable = preview.drawable ?: return RectF()
+            val width = drawable.intrinsicWidth.toFloat()
+            val height = drawable.intrinsicHeight.toFloat()
+            val corners = floatArrayOf(0f, 0f, width, 0f, width, height, 0f, height)
+            preview.imageMatrix.mapPoints(corners)
+            var left = corners[0]
+            var top = corners[1]
+            var right = corners[0]
+            var bottom = corners[1]
+            for (index in corners.indices) {
+                if (index % 2 == 0) {
+                    left = minOf(left, corners[index])
+                    right = maxOf(right, corners[index])
+                } else {
+                    top = minOf(top, corners[index])
+                    bottom = maxOf(bottom, corners[index])
+                }
+            }
+            return RectF(left, top, right, bottom)
+        }
+
+        fun tiltPreview(angle: Float) {
+            val drawable = preview.drawable ?: return
+            if (preview.width == 0 || preview.height == 0) return
+            val bounds = RectF(0f, 0f, drawable.intrinsicWidth.toFloat(), drawable.intrinsicHeight.toFloat())
+            val viewport = RectF(0f, 0f, preview.width.toFloat(), preview.height.toFloat())
+            preview.imageMatrix = Matrix().apply {
+                setRectToRect(bounds, viewport, Matrix.ScaleToFit.CENTER)
+                postRotate(angle, viewport.centerX(), viewport.centerY())
+            }
+        }
+
+        fun syncCropOverlay() {
+            val drawable = preview.drawable ?: return
+            if (preview.width == 0 || preview.height == 0) return
+            val restore = cropDraft
+            cropDraft = null
+            overlay.setImageRect(displayedImageRect())
+            if (restore != null) {
+                overlay.setCropRectNormalized(restore)
+                cropRatioPending = false
+            } else if (cropRatioPending) {
+                overlay.setRatio(ratioForId(pendingRatio))
+                cropRatioPending = false
+            }
+        }
+
+        fun fitPreview() {
+            val drawable = preview.drawable ?: return
+            if (preview.width == 0 || preview.height == 0) return
+            val bounds = RectF(0f, 0f, drawable.intrinsicWidth.toFloat(), drawable.intrinsicHeight.toFloat())
+            val viewport = RectF(0f, 0f, preview.width.toFloat(), preview.height.toFloat())
+            preview.imageMatrix = Matrix().apply { setRectToRect(bounds, viewport, Matrix.ScaleToFit.CENTER) }
+            when (toolMode) {
+                ToolMode.CROP -> syncCropOverlay()
+                ToolMode.STRAIGHTEN -> tiltPreview(slider.value)
+                ToolMode.NONE -> Unit
+            }
+        }
+
+        fun commit(operation: JpegEditOperation): Boolean {
+            val source = previewSource ?: return false
+            val rendered = try {
+                renderJpegEdit(source, operations + operation, jpegEditPixelBudget(context))
+            } catch (_: JpegExportTooLarge) {
+                status.isVisible = true
+                status.setText(R.string.jpeg_editor_copy_too_large)
+                return false
+            } catch (_: OutOfMemoryError) {
+                status.isVisible = true
+                status.setText(R.string.jpeg_editor_copy_too_large)
+                return false
+            }
+            operations.add(operation)
+            if (previewShown !== previewSource) previewShown?.recycle()
+            previewShown = rendered
+            preview.setImageBitmap(rendered)
+            fitPreview()
+            refreshControls()
+            return true
+        }
+
+        fun rerender(updated: List<JpegEditOperation>) {
+            val source = previewSource ?: return
+            val rendered = try {
+                renderJpegEdit(source, updated, jpegEditPixelBudget(context))
+            } catch (_: JpegExportTooLarge) {
+                return
+            } catch (_: OutOfMemoryError) {
+                return
+            }
+            operations.clear()
+            operations.addAll(updated)
+            if (previewShown !== previewSource) previewShown?.recycle()
+            previewShown = rendered
+            preview.setImageBitmap(rendered)
+            fitPreview()
+            refreshControls()
+        }
+
+        fun beginCropMode() {
+            toolMode = ToolMode.CROP
+            cropRatioPending = true
+            overlay.isVisible = true
+            ratios.check(pendingRatio)
+            fitPreview()
+            refreshControls()
+        }
+
+        fun endCropMode() {
+            toolMode = ToolMode.NONE
+            cropDraft = null
+            cropRatioPending = false
+            overlay.isVisible = false
+            fitPreview()
+            refreshControls()
+        }
+
+        fun beginStraightenMode() {
+            toolMode = ToolMode.STRAIGHTEN
+            slider.value = pendingAngle
+            fitPreview()
+            refreshControls()
+        }
+
+        fun endStraightenMode() {
+            toolMode = ToolMode.NONE
+            pendingAngle = 0f
+            fitPreview()
+            refreshControls()
+        }
+
+        exitToolMode = {
+            when (toolMode) {
+                ToolMode.CROP -> endCropMode()
+                ToolMode.STRAIGHTEN -> endStraightenMode()
+                ToolMode.NONE -> Unit
+            }
+        }
+
         preview.contentDescription = target.name
-        preview.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> fitPreview(preview) }
+        preview.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> fitPreview() }
+        overlay.onCropChanged = { cropDraft = overlay.normalizedCrop() }
         cancel.setOnClickListener { requestClose() }
-        rotate.setOnClickListener {
-            quarterTurns = (quarterTurns + 1) % 4
-            fitPreview(preview)
-            showSaveState(saveSession.state.value)
+        rotate.setOnClickListener { commit(JpegEditOperation.RotateQuarter) }
+        flip.setOnClickListener { commit(JpegEditOperation.FlipHorizontal) }
+        undo.setOnClickListener { rerender(operations.dropLast(1)) }
+        reset.setOnClickListener { rerender(emptyList()) }
+        crop.setOnClickListener { beginCropMode() }
+        straighten.setOnClickListener { beginStraightenMode() }
+        ratios.addOnButtonCheckedListener { _, checkedId, isChecked ->
+            if (isChecked) {
+                pendingRatio = checkedId
+                overlay.setRatio(ratioForId(checkedId))
+                if (overlay.hasCanvas) cropRatioPending = false
+            }
+        }
+        cropCancel.setOnClickListener { endCropMode() }
+        cropApply.setOnClickListener {
+            val bounds = overlay.normalizedCrop()
+            if (isFullCrop(bounds) || commit(JpegEditOperation.Crop(bounds))) endCropMode()
+        }
+        slider.addOnChangeListener { _, value, _ ->
+            if (toolMode == ToolMode.STRAIGHTEN) tiltPreview(value)
+        }
+        straightenCancel.setOnClickListener { endStraightenMode() }
+        straightenApply.setOnClickListener {
+            val angle = slider.value
+            if (angle == 0f) {
+                endStraightenMode()
+            } else if (commit(JpegEditOperation.Straighten(angle))) {
+                endStraightenMode()
+            } else {
+                fitPreview()
+            }
         }
         copy.setOnClickListener {
-            sourceDigest?.let { saveSession.save(context, folder, target, quarterTurns, it, overwrite = false) }
+            sourceDigest?.let { saveSession.save(context, folder, target, operations.toList(), it, overwrite = false) }
         }
         save.setOnClickListener {
-            sourceDigest?.let { saveSession.save(context, folder, target, quarterTurns, it, overwrite = true) }
+            sourceDigest?.let { saveSession.save(context, folder, target, operations.toList(), it, overwrite = true) }
         }
         saveSession.state.observe(viewLifecycleOwner) { state ->
-            showSaveState(state)
+            refreshControls()
             when (state) {
                 is JpegSaveState.Saved -> {
                     state.updated?.let(::updateViewerSource)
@@ -140,12 +360,34 @@ internal class JpegEditorDialog : DialogFragment(R.layout.dialog_jpeg_editor) {
             }
             if (loaded != null && !changed) {
                 sourceDigest = loaded.digest
-                preview.setImageBitmap(loaded.bitmap)
-                fitPreview(preview)
+                previewSource = loaded.bitmap
+                // Reopen a saved draft by replaying its committed operations over the fresh decode.
+                val rendered = runCatching {
+                    renderJpegEdit(loaded.bitmap, operations, jpegEditPixelBudget(context))
+                }.getOrDefault(loaded.bitmap)
+                previewShown = rendered
+                preview.setImageBitmap(rendered)
+                fitPreview()
                 previewReady = true
-                showSaveState(saveSession.state.value)
+                refreshControls()
+                when (toolMode) {
+                    ToolMode.CROP -> beginCropMode()
+                    ToolMode.STRAIGHTEN -> beginStraightenMode()
+                    ToolMode.NONE -> Unit
+                }
             }
         }
+    }
+
+    private fun isFullCrop(bounds: RectF): Boolean =
+        bounds.left <= FULL_CROP_EPSILON && bounds.top <= FULL_CROP_EPSILON &&
+            bounds.right >= 1f - FULL_CROP_EPSILON && bounds.bottom >= 1f - FULL_CROP_EPSILON
+
+    private fun ratioForId(id: Int): Float? = when (id) {
+        R.id.jpeg_editor_ratio_square -> 1f
+        R.id.jpeg_editor_ratio_4_3 -> 4f / 3f
+        R.id.jpeg_editor_ratio_16_9 -> 16f / 9f
+        else -> null
     }
 
     private fun updateViewerSource(file: MediaDocument) {
@@ -153,21 +395,10 @@ internal class JpegEditorDialog : DialogFragment(R.layout.dialog_jpeg_editor) {
         target = target.copy(uri = file.uri)
     }
 
-    private fun fitPreview(preview: ImageView) {
-        val drawable = preview.drawable ?: return
-        if (preview.width == 0 || preview.height == 0) return
-        val rotated = RectF(0f, 0f, drawable.intrinsicWidth.toFloat(), drawable.intrinsicHeight.toFloat())
-        val rotation = jpegRotation(quarterTurns)
-        rotation.mapRect(rotated)
-        val viewport = RectF(0f, 0f, preview.width.toFloat(), preview.height.toFloat())
-        val fit = Matrix().apply { setRectToRect(rotated, viewport, Matrix.ScaleToFit.CENTER) }
-        rotation.postConcat(fit)
-        preview.imageMatrix = rotation
-    }
-
     private fun requestClose() {
         if (saveSession.state.value is JpegSaveState.Saving) return
-        if (quarterTurns == 0) {
+        exitToolMode?.invoke()
+        if (operations.isEmpty()) {
             dismiss()
         } else if (discardDialog == null) {
             discardDialog = MaterialAlertDialogBuilder(requireContext())
@@ -186,13 +417,22 @@ internal class JpegEditorDialog : DialogFragment(R.layout.dialog_jpeg_editor) {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        outState.putInt(ROTATION, quarterTurns)
+        outState.putStringArrayList(OPERATIONS, ArrayList(operations.map(JpegEditOperation::encode)))
+        outState.putString(TOOL_MODE, toolMode.name)
+        cropDraft?.let { outState.putFloatArray(CROP_DRAFT, floatArrayOf(it.left, it.top, it.right, it.bottom)) }
+        outState.putInt(PENDING_RATIO, pendingRatio)
+        outState.putFloat(PENDING_ANGLE, pendingAngle)
         outState.putString(JPEG_URI, target.uri.toString())
         outState.putString(SOURCE_DIGEST, sourceDigest)
     }
 
     override fun onDestroyView() {
+        exitToolMode = null
         discardDialog?.dismiss()
+        previewShown?.recycle()
+        if (previewSource !== previewShown) previewSource?.recycle()
+        previewSource = null
+        previewShown = null
         super.onDestroyView()
     }
 
@@ -201,9 +441,17 @@ internal class JpegEditorDialog : DialogFragment(R.layout.dialog_jpeg_editor) {
         private const val JPEG_URI = "jpeg_uri"
         private const val DESTINATION = "destination"
         private const val JPEG_NAME = "jpeg_name"
-        private const val ROTATION = "rotation"
         private const val LOCATION = "location"
         private const val SOURCE_DIGEST = "source_digest"
+        private const val OPERATIONS = "operations"
+        private const val TOOL_MODE = "tool_mode"
+        private const val CROP_DRAFT = "crop_draft"
+        private const val PENDING_RATIO = "pending_ratio"
+        private const val PENDING_ANGLE = "pending_angle"
+        const val STRAIGHTEN_RANGE_MIN = -45f
+        const val STRAIGHTEN_RANGE_MAX = 45f
+        const val STRAIGHTEN_STEP = 0.5f
+        private const val FULL_CROP_EPSILON = 0.002f
 
         fun create(folder: Uri, media: MediaDocument) = JpegEditorDialog().apply {
             arguments = bundleOf(
@@ -232,7 +480,7 @@ internal class JpegSaveSession : ViewModel() {
         context: Context,
         folder: Uri,
         target: JpegEditTarget,
-        quarterTurns: Int,
+        operations: List<JpegEditOperation>,
         digest: String,
         overwrite: Boolean
     ) {
@@ -243,10 +491,10 @@ internal class JpegSaveSession : ViewModel() {
             mutableState.value = try {
                 val export = JpegEditExport(context)
                 if (overwrite) {
-                    val updated = export.replace(folder, target, quarterTurns, digest)
+                    val updated = export.replace(folder, target, operations, digest)
                     JpegSaveState.Saved(updated.name, updated)
                 } else {
-                    JpegSaveState.Saved(export.saveCopy(folder, target.uri, quarterTurns, digest))
+                    JpegSaveState.Saved(export.saveCopy(folder, target.uri, operations, digest))
                 }
             } catch (error: GalleryReplacementRolledBack) {
                 val restored = error.restored.singleOrNull()?.copy(galleryFolder = target.location)

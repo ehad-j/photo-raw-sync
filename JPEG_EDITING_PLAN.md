@@ -7,10 +7,12 @@
 - **Save** writes the rendered result to the current phone JPEG at its existing name and location. Retain its rating, culling state, RAW pairing, and association with the original import. A paired RAF keeps its bytes and its camera development settings.
 - **Save as copy** exports a standalone JPEG with a collision-safe name. The destination is the active Gallery root, including when editing from Selected or Rejected. The copy starts unrated and unfiled. The source item stays as it was.
 - Saved edits are baked into the output JPEG. Reopening the editor starts from that file with neutral controls. Unsaved edits stay in the session across configuration changes. Presets, retouching, and selective adjustments are outside this plan.
+- Geometry edits render in commit order over the EXIF-oriented decode: 90° rotation taps, horizontal flip taps, applied crops, and applied straighten angles are each one committed adjustment. Crop bounds are stored normalized to the canvas present at commit time. Straighten uses a ±45° slider, grows the canvas, and fills new corners white. The **Original** ratio chip leaves the crop free; **1:1**, **4:3**, and **16:9** lock the crop ratio. Crop and straighten confirm with **Apply** or **Cancel**.
+- **Undo** reverses the last committed adjustment across all tools and **Reset** restores the session's starting source. Both sit in an always-visible tool row beside Crop, Flip, Straighten, and Rotate. A crop gesture or slider adjustment commits as one undo action when applied.
 
 ## Status and handoff
 
-The viewer pencil, rotate preview, **Save as copy**, and JPEG replacement with **Save** are implemented. Crop, flip, straighten, and edit history are next.
+The viewer pencil, rotate preview, **Save as copy**, JPEG replacement with **Save**, and the Crop, flip, straighten, and edit history slice are implemented. Light controls are next.
 
 Update this table in the same change as each slice. Mark the slice **In progress**, **Blocked**, or **Done** as appropriate, and record what passed, what still needs device verification, and the next task. Mark a slice **Done** after its acceptance checks pass. Keep new product decisions here and record any shared storage or viewer rules in [AGENTS.md](AGENTS.md) once implemented.
 
@@ -19,7 +21,7 @@ Update this table in the same change as each slice. Mark the slice **In progress
 | Viewer entry and rotate preview | Done | Debug build, 69 unit tests, and lint passed. Tests cover the 320 dp layout, paired variant switching, rotation state restoration, and discarding the draft without changing the JPEG. Fold hardware checks are tracked in the final slice. |
 | Save as copy | Done | Debug build, 70 unit tests, and lint passed. Tests cover editor export, full-resolution pixels with EXIF orientation, capture metadata, collision-safe names, and retry after damaged staging. Real camera JPEG memory checks remain in the device verification slice. |
 | Save over the existing JPEG | Done | Debug build, 72 unit tests, and lint passed. Tests cover changed provider IDs, stale source bytes, recovery before and after publication, archived pair and rating preservation, both thumbnail sizes, and repeat Sync after multiple edits. Fold and physical-provider checks remain in the final slice. |
-| Crop, flip, straighten, and edit history | Planned | Reuses both save paths |
+| Crop, flip, straighten, and edit history | Done | Debug build, 77 unit tests, and lint passed. Tests cover preview/export framing parity on portrait and landscape EXIF fixtures for both save actions, straighten canvas growth with white fill, undo and reset history, crop overlay clamping and ratio locks, and draft restoration across recreation. Fold and physical-device checks remain in the final slice. |
 | Light controls | Planned | Reuses editor state and renderer |
 | Color controls and original comparison | Planned | Completes the basic toolset |
 | Gallery and device verification | Planned | Verify the full workflow and update user help |
