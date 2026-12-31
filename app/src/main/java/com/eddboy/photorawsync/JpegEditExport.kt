@@ -9,6 +9,7 @@ import android.graphics.ImageDecoder
 import android.graphics.Matrix
 import android.net.Uri
 import android.provider.DocumentsContract
+import android.provider.DocumentsContract.Document
 import androidx.exifinterface.media.ExifInterface
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -19,6 +20,11 @@ import java.io.File
 import java.io.IOException
 
 internal class JpegExportTooLarge : IOException("JPEG exceeds the export memory budget")
+internal class JpegSourceChanged : IOException("The source JPEG changed")
+internal class JpegReplaceUnsupported : IOException("The phone folder does not support replacing the JPEG")
+
+internal data class JpegEditTarget(val uri: Uri, val name: String, val location: GalleryFolder)
+internal data class JpegEditPreview(val bitmap: Bitmap, val digest: String)
 
 internal fun jpegRotation(quarterTurns: Int): Matrix = Matrix().apply { setRotate(quarterTurns * 90f) }
 
@@ -35,27 +41,97 @@ internal class JpegEditExport(private val context: Context) {
         256 * MIB
     )
 
-    suspend fun saveCopy(folder: Uri, uri: Uri, quarterTurns: Int): String = withContext(Dispatchers.IO) {
+    suspend fun preview(folder: Uri, uri: Uri): JpegEditPreview? = withContext(Dispatchers.IO) {
+        try {
+            withSnapshot(jpegDocument(folder, uri)) { file, digest ->
+                GalleryImages(context).jpegEditorPreview(file)?.let { JpegEditPreview(it, digest) }
+            }
+        } catch (_: IOException) {
+            null
+        } catch (_: SecurityException) {
+            null
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+    }
+
+    suspend fun saveCopy(folder: Uri, uri: Uri, quarterTurns: Int, expectedDigest: String? = null): String =
+        withContext(Dispatchers.IO) {
+            destinationOperations.withLock {
+                GalleryFileReplacement(context).recoverLocked(folder)
+                val source = jpegDocument(folder, uri)
+                withRendered(source, quarterTurns, expectedDigest) { rendered, _ ->
+                    val parent = DocumentsContract.getTreeDocumentId(folder)
+                    val desired = "${source.name.substringBeforeLast('.')}-edited.jpg"
+                    val name = availableStandaloneJpegName(desired, documents.children(folder, parent))
+                    publishStandaloneJpeg(resolver, folder, parent, name, rendered)
+                }
+            }
+        }
+
+    suspend fun replace(
+        folder: Uri,
+        target: JpegEditTarget,
+        quarterTurns: Int,
+        expectedDigest: String
+    ): MediaDocument = withContext(Dispatchers.IO) {
         destinationOperations.withLock {
-            FujiPairSave(context).recoverLocked(folder)
-            val source = documents.document(folder, uri).takeIf { it.canEditJpeg }
-                ?: throw IOException("Could not read the source JPEG")
-            val rendered = File.createTempFile("jpeg-edit-", ".jpg", context.cacheDir)
-            try {
-                render(source.uri, quarterTurns, rendered)
-                val parentId = DocumentsContract.getTreeDocumentId(folder)
-                val desired = "${source.name.substringBeforeLast('.')}-edited.jpg"
-                val name = availableStandaloneJpegName(desired, documents.children(folder, parentId))
-                publishStandaloneJpeg(resolver, folder, parentId, name, rendered)
-            } finally {
-                rendered.delete()
+            val replacement = GalleryFileReplacement(context)
+            replacement.recoverLocked(folder)
+            val root = DocumentsContract.getTreeDocumentId(folder)
+            val parent = if (target.location == GalleryFolder.ACTIVE) {
+                root
+            } else {
+                val archive = documents.children(folder, root).cullingDirectory(target.location)
+                    ?: throw JpegSourceChanged()
+                DocumentsContract.getDocumentId(archive.uri)
+            }
+            val source = documents.children(folder, parent).singleOrNull { it.name == target.name }
+                ?.takeIf { it.uri == target.uri && it.canEditJpeg } ?: throw JpegSourceChanged()
+            val requiredFlags = Document.FLAG_SUPPORTS_RENAME or Document.FLAG_SUPPORTS_DELETE
+            if (source.flags and requiredFlags != requiredFlags) throw JpegReplaceUnsupported()
+
+            withRendered(source, quarterTurns, expectedDigest) { rendered, digest ->
+                val file = GalleryFileReplacement.Replacement("jpeg", source.name, source, digest, "image/jpeg") { output ->
+                    rendered.inputStream().use { it.copyTo(output) }
+                }
+                replacement.replaceLocked(folder, parent, listOf(file)).single().copy(galleryFolder = target.location)
             }
         }
     }
 
-    private suspend fun render(uri: Uri, quarterTurns: Int, target: File) {
+    private fun jpegDocument(folder: Uri, uri: Uri): MediaDocument =
+        documents.document(folder, uri).takeIf { it.canEditJpeg } ?: throw JpegSourceChanged()
+
+    private suspend fun <T> withRendered(
+        source: MediaDocument,
+        quarterTurns: Int,
+        expectedDigest: String?,
+        use: suspend (File, String) -> T
+    ): T = withSnapshot(source) { original, digest ->
+        if (expectedDigest != null && expectedDigest != digest) throw JpegSourceChanged()
+        val rendered = File.createTempFile("jpeg-edit-", ".jpg", context.cacheDir)
         try {
-            val source = ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, uri)) { decoder, info, _ ->
+            render(original, quarterTurns, rendered)
+            use(rendered, digest)
+        } finally {
+            rendered.delete()
+        }
+    }
+
+    private suspend fun <T> withSnapshot(source: MediaDocument, use: suspend (File, String) -> T): T {
+        val original = File.createTempFile("jpeg-source-", ".jpg", context.cacheDir)
+        try {
+            val digest = original.outputStream().buffered().use { fingerprintMedia(resolver, source, it) }
+            return use(original, digest)
+        } finally {
+            original.delete()
+        }
+    }
+
+    private suspend fun render(original: File, quarterTurns: Int, target: File) {
+        try {
+            val source = ImageDecoder.decodeBitmap(ImageDecoder.createSource(original)) { decoder, info, _ ->
                 decoder.configureJpegEditorDecode(info)
                 decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
                 // Allow for a full-size source and a second buffer during orientation or rotation.
@@ -80,7 +156,7 @@ internal class JpegEditExport(private val context: Context) {
             }
 
             currentCoroutineContext().ensureActive()
-            writeCaptureMetadata(uri, target, width, height)
+            writeCaptureMetadata(original, target, width, height)
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeFile(target.absolutePath, bounds)
             if (bounds.outMimeType != "image/jpeg" || bounds.outWidth != width || bounds.outHeight != height) {
@@ -91,9 +167,9 @@ internal class JpegEditExport(private val context: Context) {
         }
     }
 
-    private fun writeCaptureMetadata(uri: Uri, target: File, width: Int, height: Int) {
+    private fun writeCaptureMetadata(original: File, target: File, width: Int, height: Int) {
         val source = try {
-            resolver.openInputStream(uri)?.use(::ExifInterface)
+            ExifInterface(original)
         } catch (_: IOException) {
             // A decodable JPEG can have missing or unreadable EXIF.
             null

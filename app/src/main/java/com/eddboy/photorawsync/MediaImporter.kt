@@ -38,7 +38,7 @@ internal class MediaImporter(private val context: Context) {
         onProgress: (ImportProgress) -> Unit
     ): ImportProgress = destinationOperations.withLock {
         folderOperation("Couldn’t recover a pending RAW save in the phone folder.") {
-            FujiPairSave(context).recoverLocked(destination)
+            GalleryFileReplacement(context).recoverLocked(destination)
         }
         ImportHistory(context).use { history ->
             syncFolders(source, destination, history, skipDeletedFiles, onProgress)

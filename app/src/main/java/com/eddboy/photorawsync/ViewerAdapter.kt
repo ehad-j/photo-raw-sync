@@ -67,10 +67,20 @@ internal class ViewerAdapter(
         }
     }
 
-    private fun bindPhoto(holder: PhotoPage, position: Int) {
+    override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int, payloads: MutableList<Any>) {
+        if (holder is PhotoPage && PhotoReplaced in payloads) {
+            bindPhoto(holder, position, reload = true)
+        } else {
+            super.onBindViewHolder(holder, position, payloads)
+        }
+    }
+
+    data object PhotoReplaced
+
+    private fun bindPhoto(holder: PhotoPage, position: Int, reload: Boolean = false) {
         val photo = items[position].variant(prefersRaw())
         val highQuality = position == highQualityPosition()
-        val samePhoto = holder.photo == photo
+        val samePhoto = !reload && holder.photo == photo
         if (samePhoto && holder.highQuality == highQuality) return
 
         holder.load?.cancel()

@@ -39,7 +39,10 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.File
 import java.io.IOException
@@ -65,6 +68,7 @@ class ImageViewerActivity : AppCompatActivity() {
             if (filmstrip == null) ratingEditorOpen = open else wideRatingEditorOpen = open
         }
     private var displayedCulling = emptyMap<Uri, CullingState>()
+    private val jpegReplacements = MutableStateFlow(0L)
     private var ratingStars = emptyList<ImageButton>()
     private var cullingNotice: Snackbar? = null
     private var infoSheet: MediaInfoSheet? = null
@@ -245,7 +249,7 @@ class ImageViewerActivity : AppCompatActivity() {
                 }
             }
             launch {
-                ratings.changes.collectLatest {
+                ratings.changes.combine(jpegReplacements) { _, _ -> }.collectLatest {
                     val ratedItems = try {
                         ratings.applyTo(folder, items.toList())
                     } catch (_: SQLiteException) {
@@ -573,6 +577,25 @@ class ImageViewerActivity : AppCompatActivity() {
             }
         }
         Toast.makeText(this, R.string.fuji_saved_pair, Toast.LENGTH_SHORT).show()
+    }
+
+    internal fun onJpegReplaced(previous: Uri, media: MediaDocument) {
+        val items = viewerSession.items ?: return
+        val position = items.indexOfFirst { it.primary.uri == previous }
+        if (position < 0) return
+
+        val item = items[position]
+        val state = cullingState(item)
+        items[position] = item.copy(primary = media).withCulling(state)
+        displayedCulling = displayedCulling - previous + (media.uri to state)
+        jpegReplacements.update { it + 1 }
+        val adapter = pager.adapter ?: return
+        adapter.notifyItemChanged(position, ViewerAdapter.PhotoReplaced)
+        filmstrip?.adapter?.notifyItemChanged(position)
+        if (position == pager.currentItem) {
+            infoSheet?.dismiss()
+            showItem(items, position)
+        }
     }
 
     private fun showMediaInfo(media: MediaDocument) {

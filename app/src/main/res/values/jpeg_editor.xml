@@ -10,7 +10,13 @@
     <string name="jpeg_editor_cancel">Cancel</string>
     <string name="jpeg_editor_save_copy">Save as copy</string>
     <string name="jpeg_editor_saving_copy">Saving JPEG copy…</string>
-    <string name="jpeg_editor_copy_saved">Saved %1$s</string>
+    <string name="jpeg_editor_saved">Saved %1$s</string>
+    <string name="jpeg_editor_save">Save</string>
+    <string name="jpeg_editor_save_explanation">Save replaces the existing JPEG.</string>
+    <string name="jpeg_editor_saving">Saving JPEG…</string>
+    <string name="jpeg_editor_save_failed">Couldn’t save changes to the JPEG. Try again.</string>
+    <string name="jpeg_editor_source_changed">This JPEG changed. Close the editor and reopen the photo.</string>
+    <string name="jpeg_editor_replace_unsupported">This folder can’t replace the JPEG. Try Save as copy.</string>
     <string name="jpeg_editor_copy_failed">Couldn’t save the JPEG copy. Try again.</string>
     <string name="jpeg_editor_copy_too_large">This JPEG is too large to export at full resolution on this device.</string>
     <string name="jpeg_editor_copy_access_lost">Couldn’t access the JPEG or the phone folder.</string>

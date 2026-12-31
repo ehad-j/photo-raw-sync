@@ -29,7 +29,7 @@ internal class RejectedDeletes(
             val fileCount = selected.flatMap(GalleryItem::files).distinctBy(MediaDocument::uri).size
             if (fileCount == 0) return@withLock RejectedDeleteSummary(0, 0)
             try {
-                FujiPairSave(context).recoverLocked(folder)
+                GalleryFileReplacement(context).recoverLocked(folder)
                 val archive = documents.children(folder).cullingDirectory(GalleryFolder.REJECTED)
                     ?: return@withLock RejectedDeleteSummary(0, fileCount)
                 val archiveId = DocumentsContract.getDocumentId(archive.uri)

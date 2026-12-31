@@ -28,11 +28,11 @@ import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.launch
 import java.io.IOException
 
@@ -41,11 +41,20 @@ internal val MediaDocument.canEditJpeg: Boolean
 
 internal class JpegEditorDialog : DialogFragment(R.layout.dialog_jpeg_editor) {
     private var quarterTurns = 0
-    private val copySession by lazy { ViewModelProvider(this)[JpegCopySession::class.java] }
+    private val saveSession by lazy { ViewModelProvider(this)[JpegSaveSession::class.java] }
+    private lateinit var target: JpegEditTarget
+    private var sourceDigest: String? = null
     private var discardDialog: AlertDialog? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val args = requireArguments()
+        target = JpegEditTarget(
+            checkNotNull(savedInstanceState?.getString(JPEG_URI) ?: args.getString(JPEG_URI)).toUri(),
+            checkNotNull(args.getString(JPEG_NAME)),
+            GalleryFolder.fromName(args.getString(LOCATION))
+        )
+        sourceDigest = savedInstanceState?.getString(SOURCE_DIGEST)
         quarterTurns = savedInstanceState?.getInt(ROTATION) ?: 0
         isCancelable = false
     }
@@ -68,61 +77,80 @@ internal class JpegEditorDialog : DialogFragment(R.layout.dialog_jpeg_editor) {
             insets
         }
 
-        val arguments = requireArguments()
-        val uri = checkNotNull(arguments.getString(JPEG_URI)).toUri()
-        val folder = checkNotNull(arguments.getString(DESTINATION)).toUri()
+        val folder = checkNotNull(requireArguments().getString(DESTINATION)).toUri()
         val preview = view.findViewById<ImageView>(R.id.jpeg_editor_preview)
         val loading = view.findViewById<View>(R.id.jpeg_editor_loading)
         val rotate = view.findViewById<View>(R.id.jpeg_editor_rotate)
         val copy = view.findViewById<View>(R.id.jpeg_editor_save_copy)
+        val save = view.findViewById<View>(R.id.jpeg_editor_save)
         val cancel = view.findViewById<View>(R.id.jpeg_editor_cancel)
-        preview.contentDescription = arguments.getString(JPEG_NAME)
-        preview.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> fitPreview(preview) }
-        cancel.setOnClickListener { requestClose() }
-        rotate.setOnClickListener {
-            quarterTurns = (quarterTurns + 1) % 4
-            fitPreview(preview)
-        }
-
+        val status = view.findViewById<TextView>(R.id.jpeg_editor_save_status)
         val context = requireContext().applicationContext
-        val images = GalleryImages(context)
-        val status = view.findViewById<TextView>(R.id.jpeg_editor_copy_status)
         var previewReady = false
 
-        fun showCopyState(state: JpegCopyState?) {
-            val saving = state == JpegCopyState.Saving
+        fun showSaveState(state: JpegSaveState?) {
+            val saving = state is JpegSaveState.Saving
             rotate.isEnabled = previewReady && !saving
             copy.isEnabled = previewReady && !saving
+            save.isEnabled = previewReady && !saving && quarterTurns != 0
             cancel.isEnabled = !saving
             val message = when (state) {
-                JpegCopyState.Saving -> R.string.jpeg_editor_saving_copy
-                is JpegCopyState.Failed -> state.message
+                is JpegSaveState.Saving -> if (state.overwrite) R.string.jpeg_editor_saving else R.string.jpeg_editor_saving_copy
+                is JpegSaveState.Failed -> state.message
                 else -> null
             }
             status.isVisible = message != null
             message?.let(status::setText)
         }
 
-        copy.setOnClickListener { copySession.save(context, folder, uri, quarterTurns) }
-        copySession.state.observe(viewLifecycleOwner) { state ->
-            showCopyState(state)
-            if (state is JpegCopyState.Saved) {
-                val message = getString(R.string.jpeg_editor_copy_saved, state.name)
-                Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
-                dismiss()
+        preview.contentDescription = target.name
+        preview.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> fitPreview(preview) }
+        cancel.setOnClickListener { requestClose() }
+        rotate.setOnClickListener {
+            quarterTurns = (quarterTurns + 1) % 4
+            fitPreview(preview)
+            showSaveState(saveSession.state.value)
+        }
+        copy.setOnClickListener {
+            sourceDigest?.let { saveSession.save(context, folder, target, quarterTurns, it, overwrite = false) }
+        }
+        save.setOnClickListener {
+            sourceDigest?.let { saveSession.save(context, folder, target, quarterTurns, it, overwrite = true) }
+        }
+        saveSession.state.observe(viewLifecycleOwner) { state ->
+            showSaveState(state)
+            when (state) {
+                is JpegSaveState.Saved -> {
+                    state.updated?.let(::updateViewerSource)
+                    val message = getString(R.string.jpeg_editor_saved, state.name)
+                    Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                    dismiss()
+                }
+                is JpegSaveState.Failed -> state.restored?.let(::updateViewerSource)
+                else -> Unit
             }
         }
         viewLifecycleOwner.lifecycleScope.launch {
-            val bitmap = images.jpegEditorPreview(uri)
+            val loaded = JpegEditExport(context).preview(folder, target.uri)
             loading.isVisible = false
-            view.findViewById<View>(R.id.jpeg_editor_error).isVisible = bitmap == null
-            if (bitmap != null) {
-                preview.setImageBitmap(bitmap)
+            val changed = loaded != null && sourceDigest?.let { it != loaded.digest } == true
+            view.findViewById<TextView>(R.id.jpeg_editor_error).apply {
+                isVisible = loaded == null || changed
+                setText(if (changed) R.string.jpeg_editor_source_changed else R.string.jpeg_editor_open_failed)
+            }
+            if (loaded != null && !changed) {
+                sourceDigest = loaded.digest
+                preview.setImageBitmap(loaded.bitmap)
                 fitPreview(preview)
                 previewReady = true
-                showCopyState(copySession.state.value)
+                showSaveState(saveSession.state.value)
             }
         }
+    }
+
+    private fun updateViewerSource(file: MediaDocument) {
+        (activity as? ImageViewerActivity)?.onJpegReplaced(target.uri, file)
+        target = target.copy(uri = file.uri)
     }
 
     private fun fitPreview(preview: ImageView) {
@@ -138,7 +166,7 @@ internal class JpegEditorDialog : DialogFragment(R.layout.dialog_jpeg_editor) {
     }
 
     private fun requestClose() {
-        if (copySession.state.value == JpegCopyState.Saving) return
+        if (saveSession.state.value is JpegSaveState.Saving) return
         if (quarterTurns == 0) {
             dismiss()
         } else if (discardDialog == null) {
@@ -159,6 +187,8 @@ internal class JpegEditorDialog : DialogFragment(R.layout.dialog_jpeg_editor) {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putInt(ROTATION, quarterTurns)
+        outState.putString(JPEG_URI, target.uri.toString())
+        outState.putString(SOURCE_DIGEST, sourceDigest)
     }
 
     override fun onDestroyView() {
@@ -172,41 +202,69 @@ internal class JpegEditorDialog : DialogFragment(R.layout.dialog_jpeg_editor) {
         private const val DESTINATION = "destination"
         private const val JPEG_NAME = "jpeg_name"
         private const val ROTATION = "rotation"
+        private const val LOCATION = "location"
+        private const val SOURCE_DIGEST = "source_digest"
 
         fun create(folder: Uri, media: MediaDocument) = JpegEditorDialog().apply {
-            arguments = bundleOf(DESTINATION to folder.toString(), JPEG_URI to media.uri.toString(), JPEG_NAME to media.name)
+            arguments = bundleOf(
+                DESTINATION to folder.toString(),
+                JPEG_URI to media.uri.toString(),
+                JPEG_NAME to media.name,
+                LOCATION to media.galleryFolder.name
+            )
         }
     }
 }
 
-internal sealed interface JpegCopyState {
-    data object Idle : JpegCopyState
-    data object Saving : JpegCopyState
-    data class Saved(val name: String) : JpegCopyState
-    data class Failed(@get:StringRes val message: Int) : JpegCopyState
+internal sealed interface JpegSaveState {
+    data object Idle : JpegSaveState
+    data class Saving(val overwrite: Boolean) : JpegSaveState
+    data class Saved(val name: String, val updated: MediaDocument? = null) : JpegSaveState
+    data class Failed(@get:StringRes val message: Int, val restored: MediaDocument? = null) : JpegSaveState
 }
 
-internal class JpegCopySession : ViewModel() {
+internal class JpegSaveSession : ViewModel() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val mutableState = MutableLiveData<JpegCopyState>(JpegCopyState.Idle)
-    val state: LiveData<JpegCopyState> = mutableState
+    private val mutableState = MutableLiveData<JpegSaveState>(JpegSaveState.Idle)
+    val state: LiveData<JpegSaveState> = mutableState
 
-    fun save(context: Context, folder: Uri, uri: Uri, quarterTurns: Int) {
-        if (state.value == JpegCopyState.Saving || state.value is JpegCopyState.Saved) return
-        mutableState.value = JpegCopyState.Saving
+    fun save(
+        context: Context,
+        folder: Uri,
+        target: JpegEditTarget,
+        quarterTurns: Int,
+        digest: String,
+        overwrite: Boolean
+    ) {
+        if (state.value is JpegSaveState.Saving || state.value is JpegSaveState.Saved) return
+        mutableState.value = JpegSaveState.Saving(overwrite)
         scope.launch {
+            val failure = if (overwrite) R.string.jpeg_editor_save_failed else R.string.jpeg_editor_copy_failed
             mutableState.value = try {
-                JpegCopyState.Saved(JpegEditExport(context).saveCopy(folder, uri, quarterTurns))
+                val export = JpegEditExport(context)
+                if (overwrite) {
+                    val updated = export.replace(folder, target, quarterTurns, digest)
+                    JpegSaveState.Saved(updated.name, updated)
+                } else {
+                    JpegSaveState.Saved(export.saveCopy(folder, target.uri, quarterTurns, digest))
+                }
+            } catch (error: GalleryReplacementRolledBack) {
+                val restored = error.restored.singleOrNull()?.copy(galleryFolder = target.location)
+                JpegSaveState.Failed(failure, restored)
+            } catch (_: JpegSourceChanged) {
+                JpegSaveState.Failed(R.string.jpeg_editor_source_changed)
+            } catch (_: JpegReplaceUnsupported) {
+                JpegSaveState.Failed(R.string.jpeg_editor_replace_unsupported)
             } catch (_: JpegExportTooLarge) {
-                JpegCopyState.Failed(R.string.jpeg_editor_copy_too_large)
+                JpegSaveState.Failed(R.string.jpeg_editor_copy_too_large)
             } catch (_: SecurityException) {
-                JpegCopyState.Failed(R.string.jpeg_editor_copy_access_lost)
+                JpegSaveState.Failed(R.string.jpeg_editor_copy_access_lost)
             } catch (_: IOException) {
-                JpegCopyState.Failed(R.string.jpeg_editor_copy_failed)
+                JpegSaveState.Failed(failure)
             } catch (_: SQLiteException) {
-                JpegCopyState.Failed(R.string.jpeg_editor_copy_failed)
+                JpegSaveState.Failed(failure)
             } catch (_: UnsupportedOperationException) {
-                JpegCopyState.Failed(R.string.jpeg_editor_copy_failed)
+                JpegSaveState.Failed(failure)
             }
         }
     }

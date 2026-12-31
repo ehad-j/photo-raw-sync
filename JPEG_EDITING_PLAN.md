@@ -10,7 +10,7 @@
 
 ## Status and handoff
 
-The viewer pencil, rotate preview, and **Save as copy** are implemented. **Save** over the existing JPEG is the next slice.
+The viewer pencil, rotate preview, **Save as copy**, and JPEG replacement with **Save** are implemented. Crop, flip, straighten, and edit history are next.
 
 Update this table in the same change as each slice. Mark the slice **In progress**, **Blocked**, or **Done** as appropriate, and record what passed, what still needs device verification, and the next task. Mark a slice **Done** after its acceptance checks pass. Keep new product decisions here and record any shared storage or viewer rules in [AGENTS.md](AGENTS.md) once implemented.
 
@@ -18,7 +18,7 @@ Update this table in the same change as each slice. Mark the slice **In progress
 | --- | --- | --- |
 | Viewer entry and rotate preview | Done | Debug build, 69 unit tests, and lint passed. Tests cover the 320 dp layout, paired variant switching, rotation state restoration, and discarding the draft without changing the JPEG. Fold hardware checks are tracked in the final slice. |
 | Save as copy | Done | Debug build, 70 unit tests, and lint passed. Tests cover editor export, full-resolution pixels with EXIF orientation, capture metadata, collision-safe names, and retry after damaged staging. Real camera JPEG memory checks remain in the device verification slice. |
-| Save over the existing JPEG | Planned | Requires verified export and recovery |
+| Save over the existing JPEG | Done | Debug build, 72 unit tests, and lint passed. Tests cover changed provider IDs, stale source bytes, recovery before and after publication, archived pair and rating preservation, both thumbnail sizes, and repeat Sync after multiple edits. Fold and physical-provider checks remain in the final slice. |
 | Crop, flip, straighten, and edit history | Planned | Reuses both save paths |
 | Light controls | Planned | Reuses editor state and renderer |
 | Color controls and original comparison | Planned | Completes the basic toolset |
@@ -41,8 +41,8 @@ Update this table in the same change as each slice. Mark the slice **In progress
 
 ### Save over the existing JPEG
 
-- Use the same verified export. Revalidate the source document and its contents under `destinationOperations` before publication so a stale session cannot overwrite a file that moved or changed. Publish in the JPEG's physical parent, including `_selected` or `_rejected`. Explain in the editor that **Save** replaces the phone JPEG.
-- Reuse the staged replacement and recovery approach in `FujiPairSave` where practical. Keep a recoverable original until verified publication and bookkeeping are complete. Integrate recovery before Gallery lists or destination operations can act on an interrupted replacement. Handle provider rename failures and URI changes, and make recovery idempotent.
+- Use the same verified export. Save becomes available after an edit. Match the source snapshot shown in the editor by its document ID, filename, physical parent, and content digest under `destinationOperations`. Recheck the original before publication. Replace it in its physical parent, including `_selected` or `_rejected`.
+- Share the staged replacement journal with camera development through `GalleryFileReplacement`. Keep the original until the published file passes verification and bookkeeping finishes. Recovery rolls back interrupted publication or finishes bookkeeping after a committed save. Gallery and the destination operations run recovery before using the folder.
 - Update rating/culling aliases and import replacement fingerprints. Invalidate compact and wide thumbnails and rebind the current viewer page and filmstrip to the saved document. Keep page order stable and publish the Gallery refresh after the replacement is ready.
 - **Acceptance:** Save a standalone JPEG and the JPEG in a pair, including archived copies. Check filename, folder, rating, culling state, and refreshed standard/HQ previews. Verify the paired RAF checksum and that Sync still skips the original with **Skip deleted files** either on or off, including after repeated edits. Inject a write or rename failure and simulate interruption around publication. Verify rollback or recovery on retry.
 
@@ -73,5 +73,5 @@ Update this table in the same change as each slice. Mark the slice **In progress
 - [JpegEditorDialog.kt](app/src/main/java/com/eddboy/photorawsync/JpegEditorDialog.kt) owns the rotation draft and fitted preview. `GalleryImages.jpegEditorPreview` validates the format and shares the viewer’s decode permit.
 - [JpegEditExport.kt](app/src/main/java/com/eddboy/photorawsync/JpegEditExport.kt) renders and validates a full-resolution JPEG. [StandaloneJpeg.kt](app/src/main/java/com/eddboy/photorawsync/StandaloneJpeg.kt) stages and verifies copies for the editor and the camera export.
 - Viewer actions, current variant, and page updates live in [ImageViewerActivity.kt](app/src/main/java/com/eddboy/photorawsync/ImageViewerActivity.kt). The toolbar is in [activity_image_viewer.xml](app/src/main/res/layout/activity_image_viewer.xml). `ViewerSession.change` and the paired-save refresh show how the viewer accepts a replacement URI.
-- [GalleryItem.kt](app/src/main/java/com/eddboy/photorawsync/GalleryItem.kt) allocates standalone JPEG names. [FujiJpegExporter.kt](app/src/main/java/com/eddboy/photorawsync/FujiJpegExporter.kt) stages a copy through SAF. [FujiPairSave.kt](app/src/main/java/com/eddboy/photorawsync/FujiPairSave.kt) covers recoverable replacement, rating aliases, and thumbnail invalidation. Reuse format-independent pieces while keeping camera conversion out of JPEG editing.
+- [GalleryItem.kt](app/src/main/java/com/eddboy/photorawsync/GalleryItem.kt) allocates standalone JPEG names. [FujiJpegExporter.kt](app/src/main/java/com/eddboy/photorawsync/FujiJpegExporter.kt) stages a copy through SAF. [GalleryFileReplacement.kt](app/src/main/java/com/eddboy/photorawsync/GalleryFileReplacement.kt) owns replacement recovery, rating aliases, and thumbnail invalidation. [FujiPairSave.kt](app/src/main/java/com/eddboy/photorawsync/FujiPairSave.kt) prepares the camera's RAW and JPEG for that transaction.
 - [ImportHistory.kt](app/src/main/java/com/eddboy/photorawsync/ImportHistory.kt) records original-to-edited fingerprints. [GalleryImages.kt](app/src/main/java/com/eddboy/photorawsync/GalleryImages.kt), [GalleryMoves.kt](app/src/main/java/com/eddboy/photorawsync/GalleryMoves.kt), [MediaImporter.kt](app/src/main/java/com/eddboy/photorawsync/MediaImporter.kt), and [RejectedDeletes.kt](app/src/main/java/com/eddboy/photorawsync/RejectedDeletes.kt) show where replacement recovery needs to apply. [GalleryFragment.kt](app/src/main/java/com/eddboy/photorawsync/GalleryFragment.kt) observes `destinationFileChanges`.

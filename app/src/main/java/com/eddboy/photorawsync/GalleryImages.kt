@@ -28,7 +28,7 @@ internal class GalleryImages(private val context: Context) {
     private val thumbnails = GalleryThumbnailCache.get(context)
 
     suspend fun list(folder: Uri): List<GalleryItem> = withContext(Dispatchers.IO) {
-        FujiPairSave(context).listConsistently(folder) {
+        GalleryFileReplacement(context).listConsistently(folder) {
             val root = documents.children(folder)
             val active = activeItems(root)
             val filed = GalleryFolder.entries.filter { it != GalleryFolder.ACTIVE }.flatMap { location ->
@@ -51,7 +51,7 @@ internal class GalleryImages(private val context: Context) {
     }
 
     suspend fun prebuildFirstRows(folder: Uri) = withContext(Dispatchers.IO) {
-        val items = FujiPairSave(context).listConsistently(folder) { activeItems(documents.children(folder)) }
+        val items = GalleryFileReplacement(context).listConsistently(folder) { activeItems(documents.children(folder)) }
         val rated = try {
             GalleryRatings.get(context).applyTo(folder, items)
         } catch (_: SQLiteException) {
@@ -119,10 +119,8 @@ internal class GalleryImages(private val context: Context) {
         previewSlot.withPermit { decode(photo, PREVIEW_EDGE) }
     }
 
-    suspend fun jpegEditorPreview(uri: Uri): Bitmap? = decodeWithMemoryGuard {
-        previewOrNull {
-            decodeImage(ImageDecoder.createSource(resolver, uri), PREVIEW_EDGE, jpegOnly = true)
-        }
+    suspend fun jpegEditorPreview(file: File): Bitmap? = decodeWithMemoryGuard {
+        previewOrNull { decodeImage(ImageDecoder.createSource(file), PREVIEW_EDGE, jpegOnly = true) }
     }
 
     suspend fun fullResolution(photo: MediaDocument): Bitmap? = decodeWithMemoryGuard {

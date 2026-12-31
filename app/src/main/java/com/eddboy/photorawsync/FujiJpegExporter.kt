@@ -102,7 +102,7 @@ internal class FujiJpegExporter(context: Context) {
     suspend fun saveCopy(folder: Uri, raf: MediaDocument, settings: FujiDevelopmentSettings, jpeg: File): String =
         withContext(Dispatchers.IO) {
             destinationOperations.withLock {
-                FujiPairSave(application).recoverLocked(folder)
+                GalleryFileReplacement(application).recoverLocked(folder)
                 publishCopy(folder, raf, settings.suffix, jpeg)
             }
         }

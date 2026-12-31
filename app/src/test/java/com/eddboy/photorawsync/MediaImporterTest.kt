@@ -45,6 +45,8 @@ import java.io.FileNotFoundException
 import java.io.IOException
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -424,7 +426,7 @@ class MediaImporterTest {
         jpeg.outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it)) }
         val jpegBytes = jpeg.readBytes()
         phone.resolve("pair.RAF").writeText("paired RAW")
-        registerTestDocuments(context)
+        registerTestDocuments(context, changingRenameIds = true)
         val folder = DocumentsContract.buildTreeDocumentUri(AUTHORITY, phone.name)
         val item = GalleryImages(context).list(folder).single()
         val intent = ImageViewerActivity.intent(context, folder, item.primary.uri, GallerySelection())
@@ -485,6 +487,32 @@ class MediaImporterTest {
             assertTrue(phone.resolve("pair-edited.jpg").isFile)
             assertEquals(View.VISIBLE, edit.visibility)
             assertArrayEquals(jpegBytes, jpeg.readBytes())
+
+            edit.performClick()
+            val overwrite = manager.findFragmentByTag(JpegEditorDialog.TAG) as JpegEditorDialog
+            val overwriteView = overwrite.requireView()
+            val overwriteButton = overwriteView.requireViewById<View>(R.id.jpeg_editor_save)
+            val overwriteRotate = overwriteView.requireViewById<View>(R.id.jpeg_editor_rotate)
+            await { overwriteRotate.isEnabled }
+            assertFalse(overwriteButton.isEnabled)
+            overwriteRotate.performClick()
+            assertTrue(overwriteButton.isEnabled)
+            overwriteButton.performClick()
+            await { !overwrite.isAdded }
+
+            val updated = GalleryImages(context).list(folder).single { it.primary.name == jpeg.name }
+            assertTrue(item.primary.uri != updated.primary.uri)
+            assertEquals("pair.RAF", updated.rawAlternative?.name)
+            assertEquals(32, BitmapFactory.decodeFile(jpeg.path).width)
+            assertEquals("paired RAW", phone.resolve("pair.RAF").readText())
+
+            // This would fail to load if the viewer kept the invalid pre-rename document ID.
+            edit.performClick()
+            val reopened = manager.findFragmentByTag(JpegEditorDialog.TAG) as JpegEditorDialog
+            val reopenedView = reopened.requireView()
+            await { reopenedView.requireViewById<View>(R.id.jpeg_editor_rotate).isEnabled }
+            assertFalse(reopenedView.requireViewById<View>(R.id.jpeg_editor_save).isEnabled)
+            reopened.dismiss()
         } finally {
             controller.pause().stop().destroy()
         }
@@ -564,6 +592,131 @@ class MediaImporterTest {
             assertEquals(null, copy.rating)
             assertEquals(null, copy.rawAlternative)
         }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun replacingArchivedJpegPreservesRatingPairAndOriginalImportAcrossRepeatedEdits() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val card = files.newFolder("jpeg-replacement-card")
+        val phone = files.newFolder("jpeg-replacement-phone")
+        val sourceJpeg = card.resolve("frame.JPG")
+        writeTestJpeg(sourceJpeg)
+        val rawBytes = "camera RAW".toByteArray()
+        card.resolve("frame.RAF").writeBytes(rawBytes)
+        registerTestDocuments(context)
+
+        val source = DocumentsContract.buildTreeDocumentUri(AUTHORITY, card.name)
+        val folder = DocumentsContract.buildTreeDocumentUri(AUTHORITY, phone.name)
+        val importer = MediaImporter(context)
+        importer.sync(source, folder) {}
+        val images = GalleryImages(context)
+        val initial = images.list(folder).single()
+        val ratings = GalleryRatings.get(context)
+        ratings.toggleRating(folder, initial, 4).await()
+        val archived = GalleryMoves(context).moveTo(folder, initial.copy(rating = 4), GalleryFolder.SELECTED)
+        val cache = GalleryThumbnailCache.get(context)
+        for (size in GalleryThumbnailSize.entries) {
+            assertTrue(images.thumbnail(archived.primary, size) != null)
+            assertTrue(cache.hasStored(GalleryThumbnailKey(archived.primary, size)))
+        }
+
+        val export = JpegEditExport(context)
+        suspend fun rotateOnce(file: MediaDocument): MediaDocument {
+            val digest = fingerprintMedia(context.contentResolver, file)
+            return export.replace(folder, JpegEditTarget(file.uri, file.name, file.galleryFolder), 1, digest)
+        }
+
+        val first = rotateOnce(archived.primary)
+        val archive = phone.resolve("_selected")
+        val jpeg = archive.resolve("frame.JPG")
+        assertEquals("frame.JPG", first.name)
+        assertEquals(GalleryFolder.SELECTED, first.galleryFolder)
+        assertEquals(32, BitmapFactory.decodeFile(jpeg.path).width)
+        for (size in GalleryThumbnailSize.entries) {
+            assertFalse(cache.hasStored(GalleryThumbnailKey(archived.primary, size)))
+        }
+        assertArrayEquals(rawBytes, archive.resolve("frame.RAF").readBytes())
+        assertEquals(2, importer.sync(source, folder) {}.skipped)
+
+        val firstBytes = jpeg.readBytes()
+        rotateOnce(first)
+        assertFalse(firstBytes.contentEquals(jpeg.readBytes()))
+        assertEquals(64, BitmapFactory.decodeFile(jpeg.path).width)
+        val item = ratings.applyTo(folder, images.list(folder)).single()
+        assertEquals("frame.RAF", item.rawAlternative?.name)
+        assertEquals(4, item.rating)
+        assertTrue(item.selected)
+        assertTrue(item.filedIn(GalleryFolder.SELECTED))
+        assertArrayEquals(rawBytes, archive.resolve("frame.RAF").readBytes())
+        importer.clearDeletedHistory()
+        assertEquals(2, importer.sync(source, folder, skipDeletedFiles = false) {}.skipped)
+        assertEquals(setOf("_selected"), phone.list().orEmpty().toSet())
+        assertEquals(setOf("frame.JPG", "frame.RAF"), archive.list().orEmpty().toSet())
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun replacingJpegRejectsStaleBytesAndRecoversAnInterruptedPublish() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val phone = files.newFolder("jpeg-replacement-recovery")
+        val jpeg = phone.resolve("photo.jpeg")
+        writeTestJpeg(jpeg)
+        val original = jpeg.readBytes()
+        var blockPublish = true
+        var blockRestore = true
+        var blockCleanup = false
+        registerTestDocuments(
+            context,
+            rejectRename = { file, name ->
+                name == jpeg.name && ((blockPublish && file.name.endsWith(".stage.jpg")) ||
+                    (blockRestore && file.name.endsWith(".backup")))
+            },
+            rejectDelete = { blockCleanup && it.name.endsWith(".backup") }
+        )
+        val folder = DocumentsContract.buildTreeDocumentUri(AUTHORITY, phone.name)
+        val images = GalleryImages(context)
+        val file = images.list(folder).single().primary
+        val digest = fingerprintMedia(context.contentResolver, file)
+        val target = JpegEditTarget(file.uri, file.name, file.galleryFolder)
+        val export = JpegEditExport(context)
+
+        val changed = original.copyOf().apply { this[lastIndex - 2] = (this[lastIndex - 2].toInt() xor 1).toByte() }
+        jpeg.writeBytes(changed)
+        assertTrue(jpeg.setLastModified(file.modified))
+        assertTrue(runCatching { export.replace(folder, target, 1, digest) }.exceptionOrNull() is JpegSourceChanged)
+        assertArrayEquals(changed, jpeg.readBytes())
+        assertEquals(setOf(jpeg.name), phone.list().orEmpty().toSet())
+        jpeg.writeBytes(original)
+
+        assertTrue(runCatching { export.replace(folder, target, 1, digest) }.exceptionOrNull() is IOException)
+        val backup = phone.listFiles().orEmpty().single { it.name.endsWith(".backup") }
+        assertArrayEquals(original, backup.readBytes())
+        assertFalse(jpeg.exists())
+
+        blockRestore = false
+        val restored = images.list(folder).single().primary
+        assertEquals(target.uri, restored.uri)
+        assertArrayEquals(original, jpeg.readBytes())
+        assertEquals(setOf(jpeg.name), phone.list().orEmpty().toSet())
+
+        blockPublish = false
+        blockCleanup = true
+        assertTrue(runCatching { export.replace(folder, target, 1, digest) }.exceptionOrNull() is IOException)
+        assertEquals(32, BitmapFactory.decodeFile(jpeg.path).width)
+        assertArrayEquals(original, phone.listFiles().orEmpty().single { it.name.endsWith(".backup") }.readBytes())
+
+        blockCleanup = false
+        val saved = images.list(folder).single().primary
+        assertEquals(jpeg.name, saved.name)
+        assertEquals(32, BitmapFactory.decodeFile(jpeg.path).width)
+        assertEquals(setOf(jpeg.name), phone.list().orEmpty().toSet())
+    }
+
+    private fun writeTestJpeg(file: File) {
+        val bitmap = Bitmap.createBitmap(64, 32, Bitmap.Config.ARGB_8888)
+        file.outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it)) }
+        bitmap.recycle()
     }
 
     @Test
@@ -1369,9 +1522,12 @@ class MediaImporterTest {
         rejectRename: (File, String) -> Boolean = { _, _ -> false },
         onRead: (String) -> Unit = {},
         onCreate: (String) -> Unit = {},
+        changingRenameIds: Boolean = false,
         rejectMove: (File, File) -> Boolean = { _, _ -> false }
     ) {
-        val provider = TestDocuments(files.root, rejectDelete, rejectMove, rejectRename, omitSizes, onRead, onCreate)
+        val provider = TestDocuments(
+            files.root, rejectDelete, rejectMove, rejectRename, omitSizes, onRead, onCreate, changingRenameIds
+        )
         provider.attachInfo(context, ProviderInfo().apply {
             authority = AUTHORITY
             packageName = context.packageName
@@ -1390,15 +1546,18 @@ class MediaImporterTest {
         private val rejectRename: (File, String) -> Boolean,
         private val omitSizes: Boolean,
         private val onRead: (String) -> Unit,
-        private val onCreate: (String) -> Unit
+        private val onCreate: (String) -> Unit,
+        private val changingRenameIds: Boolean
     ) : DocumentsProvider() {
+        private val revision = AtomicInteger()
+        private val renameRevisions = ConcurrentHashMap<String, Int>()
         override fun onCreate(): Boolean = true
 
         override fun queryRoots(projection: Array<out String>?): Cursor =
             MatrixCursor(projection ?: emptyArray())
 
         override fun queryDocument(documentId: String, projection: Array<out String>?): Cursor =
-            documentCursor(listOf(root.resolve(documentId)), projection)
+            documentCursor(listOf(resolve(documentId)), projection)
 
         override fun queryChildDocuments(
             parentDocumentId: String,
@@ -1415,7 +1574,7 @@ class MediaImporterTest {
             signal: CancellationSignal?
         ): ParcelFileDescriptor {
             if (mode == "r") onRead(documentId)
-            return ParcelFileDescriptor.open(root.resolve(documentId), ParcelFileDescriptor.parseMode(mode))
+            return ParcelFileDescriptor.open(resolve(documentId), ParcelFileDescriptor.parseMode(mode))
         }
 
         override fun createDocument(parentDocumentId: String, mimeType: String, displayName: String): String {
@@ -1431,7 +1590,7 @@ class MediaImporterTest {
             sourceParentDocumentId: String,
             targetParentDocumentId: String
         ): String {
-            val file = root.resolve(sourceDocumentId)
+            val file = resolve(sourceDocumentId)
             val target = root.resolve(targetParentDocumentId)
             val moved = target.resolve(file.name)
             if (rejectMove(file, target) || moved.exists() || !file.renameTo(moved)) {
@@ -1441,16 +1600,17 @@ class MediaImporterTest {
         }
 
         override fun deleteDocument(documentId: String) {
-            val file = root.resolve(documentId)
+            val file = resolve(documentId)
             if (rejectDelete(file) || !file.delete()) throw FileNotFoundException("Delete unavailable")
         }
 
         override fun renameDocument(documentId: String, displayName: String): String {
-            val file = root.resolve(documentId)
+            val file = resolve(documentId)
             val renamed = file.resolveSibling(displayName)
             if (rejectRename(file, displayName) || renamed.exists() || !file.renameTo(renamed)) {
                 throw FileNotFoundException("Rename unavailable")
             }
+            if (changingRenameIds) renameRevisions[path(renamed)] = revision.incrementAndGet()
             return id(renamed)
         }
 
@@ -1476,7 +1636,18 @@ class MediaImporterTest {
             }
         }
 
-        private fun id(file: File): String = file.relativeTo(root).invariantSeparatorsPath
+        private fun path(file: File): String = file.relativeTo(root).invariantSeparatorsPath
+
+        private fun id(file: File): String {
+            val path = path(file)
+            return renameRevisions[path]?.let { "$path|$it" } ?: path
+        }
+
+        private fun resolve(documentId: String): File {
+            val file = root.resolve(if (changingRenameIds) documentId.substringBefore('|') else documentId)
+            if (id(file) != documentId) throw FileNotFoundException("Document ID changed")
+            return file
+        }
     }
 
     companion object {

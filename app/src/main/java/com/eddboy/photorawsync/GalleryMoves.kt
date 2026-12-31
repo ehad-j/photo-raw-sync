@@ -33,7 +33,7 @@ internal class GalleryMoves(
     context: Context,
     private val ratings: GalleryRatings = GalleryRatings.get(context)
 ) {
-    private val pairedSave = FujiPairSave(context.applicationContext)
+    private val replacement = GalleryFileReplacement(context.applicationContext)
     private val resolver = context.contentResolver
     private val documents = FolderDocuments(resolver)
 
@@ -41,7 +41,7 @@ internal class GalleryMoves(
         destinationOperations.withLock {
             withContext(Dispatchers.IO) {
                 try {
-                    pairedSave.recoverLocked(folder)
+                    replacement.recoverLocked(folder)
                     val root = directory(folder, DocumentsContract.getTreeDocumentId(folder))
                     if (target == GalleryFolder.ACTIVE) {
                         if (item.filedIn(GalleryFolder.ACTIVE)) {
@@ -67,7 +67,7 @@ internal class GalleryMoves(
         withContext(Dispatchers.IO) {
             destinationOperations.withLock {
                 try {
-                    pairedSave.recoverLocked(folder)
+                    replacement.recoverLocked(folder)
                     val pending = items.filter { it.cullingFolder == target && !it.filedIn(target) }
                     if (pending.isEmpty()) return@withLock GalleryMoveSummary(0, 0, null)
                     val root = directory(folder, DocumentsContract.getTreeDocumentId(folder))
