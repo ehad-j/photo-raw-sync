@@ -19,6 +19,7 @@ import androidx.activity.OnBackPressedCallback
 import androidx.annotation.StringRes
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatDialog
+import androidx.core.graphics.scale
 import androidx.core.net.toUri
 import androidx.core.os.bundleOf
 import androidx.core.view.ViewCompat
@@ -39,6 +40,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
@@ -64,7 +66,10 @@ internal class JpegEditorDialog : DialogFragment(R.layout.dialog_jpeg_editor) {
     private var exitToolMode: (() -> Unit)? = null
     private val previewSync = Any()
     private var tonePreviewJob: Job? = null
-    private var tonePreviewVersion = 0
+    private var tonePreviewWanted = 0
+    private var tonePreviewShown = 0
+    private var tonePreviewDraft: List<JpegEditOperation>? = null
+    private var toneDraftSource: Bitmap? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -176,11 +181,14 @@ internal class JpegEditorDialog : DialogFragment(R.layout.dialog_jpeg_editor) {
             ) { deltas -> JpegEditOperation.Color(deltas[0], deltas[1], deltas[2]) }
         )
         var previewReady = false
+        var tonePreviewLoopRunning = false
+        var toneDraftShown = false
 
+        /** Invalidates any in-flight preview render; the loop keeps its version monotonic so a new request can never collide with a stale render. */
         fun cancelTonePreview() {
-            tonePreviewJob?.cancel()
-            tonePreviewVersion++
-            tonePreviewJob = null
+            tonePreviewWanted++
+            tonePreviewDraft = null
+            toneDraftShown = false
         }
 
         fun refreshControls() {
@@ -356,41 +364,68 @@ internal class JpegEditorDialog : DialogFragment(R.layout.dialog_jpeg_editor) {
 
         fun endToneMode() {
             cancelTonePreview()
+            synchronized(previewSync) {
+                toneDraftSource?.recycle()
+                toneDraftSource = null
+            }
             toolMode = ToolMode.NONE
             refreshControls()
         }
 
-        /** Renders the committed operations plus the in-flight slider delta, dropping stale results. */
+        /**
+         * Renders the committed operations plus the in-flight slider delta from the downsampled
+         * draft. Rapid drags coalesce into one loop that only renders the latest value, and stale
+         * results are dropped before they reach the preview.
+         */
         fun requestTonePreview(panel: TonePanel, channel: Int) {
             if (toolMode != panel.mode) return
-            val source = previewSource ?: return
+            if (previewSource == null) return
             val delta = panel.sliders[channel].value - panel.gestureStart[channel]
             if (abs(delta) < TONE_COMMIT_EPSILON) return
+            if (tonePreviewSource() == null) return
             val deltas = FloatArray(panel.sliders.size)
             deltas[channel] = delta
-            val draft = operations.toList() + panel.operationAt(deltas)
-            val version = ++tonePreviewVersion
+            tonePreviewDraft = operations.toList() + panel.operationAt(deltas)
+            tonePreviewWanted++
+            if (tonePreviewLoopRunning) return
+            tonePreviewLoopRunning = true
             tonePreviewJob = viewLifecycleOwner.lifecycleScope.launch {
-                val rendered = withContext(Dispatchers.Default) {
-                    synchronized(previewSync) {
-                        if (previewSource !== source) return@withContext null
-                        try {
-                            renderJpegEdit(source, draft, jpegEditPixelBudget(context))
-                        } catch (_: JpegExportTooLarge) {
-                            null
-                        } catch (_: OutOfMemoryError) {
-                            null
+                try {
+                    while (isActive) {
+                        val version = tonePreviewWanted
+                        if (version <= tonePreviewShown) break
+                        val draft = tonePreviewDraft ?: break
+                        val rendered = withContext(Dispatchers.Default) {
+                            synchronized(previewSync) {
+                                val renderSource = toneDraftSource ?: previewSource
+                                if (renderSource == null) return@synchronized null
+                                try {
+                                    renderJpegEdit(renderSource, draft, jpegEditPixelBudget(context))
+                                } catch (_: JpegExportTooLarge) {
+                                    null
+                                } catch (_: OutOfMemoryError) {
+                                    null
+                                }
+                            }
                         }
+                        if (rendered == null || !isActive) {
+                            rendered?.recycle()
+                            break
+                        }
+                        if (version != tonePreviewWanted || tonePreviewDraft == null) {
+                            rendered.recycle()
+                            continue
+                        }
+                        if (previewShown !== previewSource) previewShown?.recycle()
+                        previewShown = rendered
+                        preview.setImageBitmap(rendered)
+                        fitPreview()
+                        tonePreviewShown = version
+                        toneDraftShown = true
                     }
-                } ?: return@launch
-                if (version != tonePreviewVersion || previewSource !== source) {
-                    rendered.recycle()
-                    return@launch
+                } finally {
+                    tonePreviewLoopRunning = false
                 }
-                if (previewShown !== previewSource) previewShown?.recycle()
-                previewShown = rendered
-                preview.setImageBitmap(rendered)
-                fitPreview()
             }
         }
 
@@ -400,6 +435,8 @@ internal class JpegEditorDialog : DialogFragment(R.layout.dialog_jpeg_editor) {
             val delta = slider.value - panel.gestureStart[channel]
             if (abs(delta) < TONE_COMMIT_EPSILON) {
                 panel.gestureStart[channel] = slider.value
+                // Earlier movement in this gesture may have shown a live draft; restore the committed preview.
+                if (toneDraftShown) rerender(operations.toList())
                 return
             }
             val deltas = FloatArray(panel.sliders.size)
@@ -556,6 +593,20 @@ internal class JpegEditorDialog : DialogFragment(R.layout.dialog_jpeg_editor) {
         else -> null
     }
 
+    /** Returns the bitmap live tone previews render from: the source when small enough, else a cached downscale. */
+    private fun tonePreviewSource(): Bitmap? {
+        toneDraftSource?.let { return it }
+        val source = previewSource ?: return null
+        val longEdge = maxOf(source.width, source.height)
+        if (longEdge <= TONE_DRAFT_EDGE) return source
+        val scale = TONE_DRAFT_EDGE.toFloat() / longEdge
+        val width = (source.width * scale).toInt().coerceAtLeast(1)
+        val height = (source.height * scale).toInt().coerceAtLeast(1)
+        return runCatching { source.scale(width, height) }
+            .onSuccess { toneDraftSource = it }
+            .getOrNull()
+    }
+
     private fun updateViewerSource(file: MediaDocument) {
         (activity as? ImageViewerActivity)?.onJpegReplaced(target.uri, file)
         target = target.copy(uri = file.uri)
@@ -595,16 +646,20 @@ internal class JpegEditorDialog : DialogFragment(R.layout.dialog_jpeg_editor) {
     override fun onDestroyView() {
         exitToolMode = null
         tonePreviewJob?.cancel()
-        tonePreviewVersion++
+        tonePreviewWanted = 0
+        tonePreviewShown = 0
+        tonePreviewDraft = null
         tonePreviewJob = null
         discardDialog?.dismiss()
         // A light preview may still be rendering the source on a worker; wait for it before recycling.
         synchronized(previewSync) {
             previewShown?.recycle()
             if (previewSource !== previewShown) previewSource?.recycle()
+            toneDraftSource?.recycle()
+            toneDraftSource = null
+            previewSource = null
+            previewShown = null
         }
-        previewSource = null
-        previewShown = null
         super.onDestroyView()
     }
 
@@ -628,6 +683,7 @@ internal class JpegEditorDialog : DialogFragment(R.layout.dialog_jpeg_editor) {
         const val LIGHT_SLIDER_STEP = 0.01f
         const val COLOR_SLIDER_RANGE = 1f
         const val COLOR_SLIDER_STEP = 0.01f
+        const val TONE_DRAFT_EDGE = 1024
         private const val TONE_COMMIT_EPSILON = 0.005f
         private const val FULL_CROP_EPSILON = 0.002f
 

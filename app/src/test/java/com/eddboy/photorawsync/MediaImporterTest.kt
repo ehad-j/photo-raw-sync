@@ -1570,6 +1570,124 @@ class MediaImporterTest {
         }
     }
 
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun toneSliderDragPreviewsLiveFromTheDownsampledDraft() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val phone = files.newFolder("jpeg-live-draft")
+        // Keep the fixture inside the editor pixel budget so the committed render succeeds.
+        val height = (jpegEditPixelBudget(context) * 9 / 10 / 1600).toInt().coerceIn(200, 1200)
+        writeLargeGrayJpeg(phone.resolve("frame.jpg"), 1600, height, 128)
+        registerTestDocuments(context)
+        val folder = DocumentsContract.buildTreeDocumentUri(AUTHORITY, phone.name)
+        val file = GalleryImages(context).list(folder).single().primary
+        val controller = Robolectric.buildActivity(FragmentActivity::class.java).setup()
+        val manager = controller.get().supportFragmentManager
+        suspend fun await(condition: () -> Boolean) = withTimeout(5.seconds) {
+            while (!condition()) {
+                shadowOf(Looper.getMainLooper()).idle()
+                delay(10.milliseconds)
+            }
+        }
+        try {
+            val editor = JpegEditorDialog.create(folder, file)
+            editor.showNow(manager, JpegEditorDialog.TAG)
+            val view = editor.requireView()
+            val preview = view.requireViewById<ImageView>(R.id.jpeg_editor_preview)
+            fun previewWidth() = (requireNotNull(preview.drawable) as BitmapDrawable).bitmap.width
+            await { view.requireViewById<View>(R.id.jpeg_editor_light).isEnabled }
+            assertEquals(1600, previewWidth())
+            val baseline = Color.red(previewPixel(preview, 32, 16))
+
+            view.requireViewById<View>(R.id.jpeg_editor_light).performClick()
+            val exposure = view.requireViewById<Slider>(R.id.jpeg_editor_light_exposure_slider)
+            exposure.layout(0, 0, 400, 60)
+            // Touching past the track saturates the exposure range regardless of track padding.
+            touch(exposure, MotionEvent.ACTION_DOWN, 9900f, 30f)
+            touch(exposure, MotionEvent.ACTION_MOVE, 10000f, 30f)
+            // The preview follows the drag at draft resolution before the gesture ends.
+            await {
+                preview.drawable != null &&
+                    previewWidth() <= JpegEditorDialog.TONE_DRAFT_EDGE &&
+                    Color.red(previewPixel(preview, 32, 16)) > baseline + 30
+            }
+            assertTrue(
+                "The live preview did not brighten while dragging",
+                Color.red(previewPixel(preview, 32, 16)) > baseline + 30
+            )
+
+            touch(exposure, MotionEvent.ACTION_UP, 10000f, 30f)
+            assertEquals(1600, previewWidth())
+            assertTrue(
+                "The committed gesture did not brighten the preview",
+                Color.red(previewPixel(preview, 32, 16)) > baseline + 30
+            )
+
+            view.requireViewById<View>(R.id.jpeg_editor_light_done).performClick()
+            val undo = view.requireViewById<View>(R.id.jpeg_editor_undo)
+            assertTrue(undo.isEnabled)
+            undo.performClick()
+            assertEquals(1600, previewWidth())
+            assertEquals(baseline.toFloat(), Color.red(previewPixel(preview, 32, 16)).toFloat(), 0f)
+            assertFalse(undo.isEnabled)
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun returningDragToTheCommittedValueRestoresThePreview() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val phone = files.newFolder("jpeg-neutral-return")
+        writeGrayJpeg(phone.resolve("frame.jpg"), 128)
+        registerTestDocuments(context)
+        val folder = DocumentsContract.buildTreeDocumentUri(AUTHORITY, phone.name)
+        val file = GalleryImages(context).list(folder).single().primary
+        val controller = Robolectric.buildActivity(FragmentActivity::class.java).setup()
+        val manager = controller.get().supportFragmentManager
+        suspend fun await(condition: () -> Boolean) = withTimeout(5.seconds) {
+            while (!condition()) {
+                shadowOf(Looper.getMainLooper()).idle()
+                delay(10.milliseconds)
+            }
+        }
+        try {
+            val editor = JpegEditorDialog.create(folder, file)
+            editor.showNow(manager, JpegEditorDialog.TAG)
+            val view = editor.requireView()
+            val preview = view.requireViewById<ImageView>(R.id.jpeg_editor_preview)
+            await { view.requireViewById<View>(R.id.jpeg_editor_light).isEnabled }
+            val baseline = Color.red(previewPixel(preview, 32, 16))
+
+            view.requireViewById<View>(R.id.jpeg_editor_light).performClick()
+            val exposure = view.requireViewById<Slider>(R.id.jpeg_editor_light_exposure_slider)
+            exposure.layout(0, 0, 400, 60)
+            // Commit one brightening gesture first; touching past the track saturates the range.
+            touch(exposure, MotionEvent.ACTION_DOWN, 9900f, 30f)
+            touch(exposure, MotionEvent.ACTION_MOVE, 10000f, 30f)
+            touch(exposure, MotionEvent.ACTION_UP, 10000f, 30f)
+            val committed = Color.red(previewPixel(preview, 32, 16))
+            assertTrue("The first gesture did not brighten the preview", committed > baseline + 30)
+            view.requireViewById<View>(R.id.jpeg_editor_light_done).performClick()
+            assertTrue(view.requireViewById<View>(R.id.jpeg_editor_undo).isEnabled)
+
+            // A second gesture leaves and returns to the committed value: it adds no undo entry,
+            // and the live draft from the excursion must not linger in the preview.
+            view.requireViewById<View>(R.id.jpeg_editor_light).performClick()
+            touch(exposure, MotionEvent.ACTION_DOWN, 10000f, 30f)
+            touch(exposure, MotionEvent.ACTION_MOVE, 0f, 30f)
+            await { Color.red(previewPixel(preview, 32, 16)) < baseline - 30 }
+            touch(exposure, MotionEvent.ACTION_MOVE, 10000f, 30f)
+            touch(exposure, MotionEvent.ACTION_UP, 10000f, 30f)
+            view.requireViewById<View>(R.id.jpeg_editor_light_done).performClick()
+            assertEquals(committed.toFloat(), Color.red(previewPixel(preview, 32, 16)).toFloat(), 0f)
+            assertTrue(view.requireViewById<View>(R.id.jpeg_editor_undo).isEnabled)
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
     private fun previewPixel(preview: ImageView, x: Int, y: Int): Int {
         val drawable = requireNotNull(preview.drawable)
         return (drawable as BitmapDrawable).bitmap.getPixel(x, y)
@@ -1598,6 +1716,13 @@ class MediaImporterTest {
     }
 
     private fun writeGrayJpeg(file: File, level: Int) = writeSolidJpeg(file, Color.rgb(level, level, level))
+
+    private fun writeLargeGrayJpeg(file: File, width: Int, height: Int, level: Int) {
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        bitmap.eraseColor(Color.rgb(level, level, level))
+        file.outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it)) }
+        bitmap.recycle()
+    }
 
     private fun writeSolidJpeg(file: File, color: Int) {
         val bitmap = Bitmap.createBitmap(64, 32, Bitmap.Config.ARGB_8888)
