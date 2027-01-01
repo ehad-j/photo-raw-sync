@@ -12,6 +12,7 @@ import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlin.math.roundToInt
 
 /** One committed editor adjustment. Operations render in commit order on the EXIF-oriented source. */
 internal sealed interface JpegEditOperation {
@@ -58,20 +59,60 @@ internal const val STRAIGHTEN_FILL = Color.WHITE
 internal fun jpegEditPixelBudget(context: Context): Long = minOf(
     (context.getSystemService(ActivityManager::class.java)?.memoryClass ?: 128) * MIB * 4 / 5,
     256 * MIB
-) / 8
+).let { (it - TONE_CHUNK_PIXELS * 4L).coerceAtLeast(0L) / 8 }
 
-/** Folds operations over [source] without recycling it; intermediates are recycled and the result is owned by the caller. */
+/**
+ * Geometry runs in history order. Each tone panel applies its current settings once where it first
+ * appears in the history. Later gestures update that panel without reprocessing clipped pixels.
+ */
 internal fun renderJpegEdit(source: Bitmap, operations: List<JpegEditOperation>, maxPixels: Long): Bitmap {
+    val light = jpegLightTotals(operations)
+    val color = jpegColorTotals(operations)
+    var appliedLight = false
+    var appliedColor = false
     var result = source
-    for (operation in operations) {
-        val next = applyJpegOperation(result, operation, maxPixels)
-        if (next !== result && result !== source) result.recycle()
-        result = next
+    try {
+        for (operation in operations) {
+            val resolved = when (operation) {
+                is JpegEditOperation.Light -> {
+                    if (appliedLight) continue
+                    appliedLight = true
+                    JpegEditOperation.Light(light[0], light[1], light[2], light[3])
+                }
+                is JpegEditOperation.Color -> {
+                    if (appliedColor) continue
+                    appliedColor = true
+                    JpegEditOperation.Color(color[0], color[1], color[2])
+                }
+                else -> operation
+            }
+            val reuse = result !== source && result.isMutable &&
+                (resolved is JpegEditOperation.Light || resolved is JpegEditOperation.Color)
+            // A geometry pass may need a third bitmap while the original and intermediate are held.
+            val allocationLimit = if (result === source || reuse || maxPixels > Long.MAX_VALUE / 2) {
+                maxPixels
+            } else {
+                minOf(maxPixels, maxPixels * 2 - source.pixelCount - result.pixelCount)
+            }
+            val next = applyJpegOperation(result, resolved, allocationLimit, reuse)
+            if (next !== result && result !== source) result.recycle()
+            result = next
+        }
+        return result
+    } catch (error: Throwable) {
+        if (result !== source) result.recycle()
+        throw error
     }
-    return result
 }
 
-internal fun applyJpegOperation(source: Bitmap, operation: JpegEditOperation, maxPixels: Long): Bitmap {
+private val Bitmap.pixelCount: Long get() = width.toLong() * height
+
+internal fun applyJpegOperation(source: Bitmap, operation: JpegEditOperation, maxPixels: Long): Bitmap =
+    applyJpegOperation(source, operation, maxPixels, reuse = false)
+
+private fun applyJpegOperation(
+    source: Bitmap, operation: JpegEditOperation, maxPixels: Long, reuse: Boolean
+): Bitmap {
     val width = source.width
     val height = source.height
     return when (operation) {
@@ -95,8 +136,8 @@ internal fun applyJpegOperation(source: Bitmap, operation: JpegEditOperation, ma
             Bitmap.createBitmap(source, left, top, cropWidth, cropHeight)
         }
         is JpegEditOperation.Straighten -> straighten(source, operation.angleDegrees, maxPixels)
-        is JpegEditOperation.Light -> light(source, operation, maxPixels)
-        is JpegEditOperation.Color -> color(source, operation, maxPixels)
+        is JpegEditOperation.Light -> light(source, operation, maxPixels, reuse)
+        is JpegEditOperation.Color -> color(source, operation, maxPixels, reuse)
     }
 }
 
@@ -117,47 +158,24 @@ private fun straighten(source: Bitmap, angleDegrees: Float, maxPixels: Long): Bi
     return result
 }
 
-/**
- * Applies the light adjustments through a per-channel transfer table. Exposure scales linear light
- * by 2^stops before encoding; shadows, highlights, and contrast shape the gamma-encoded values.
- * The result is a new bitmap so the session source stays intact for Reset and draft replay.
- */
-private fun light(source: Bitmap, operation: JpegEditOperation.Light, maxPixels: Long): Bitmap {
+private fun light(source: Bitmap, operation: JpegEditOperation.Light, maxPixels: Long, reuse: Boolean): Bitmap {
     if (operation.isNeutral) return source
-    guardPixels(source.width.toLong() * source.height, maxPixels)
     val lut = jpegLightLut(operation)
-    val pixels = IntArray(source.width * source.height)
-    source.getPixels(pixels, 0, source.width, 0, 0, source.width, source.height)
-    for (index in pixels.indices) {
-        val pixel = pixels[index]
-        pixels[index] = (pixel and ALPHA_MASK) or
-            (lut[Color.red(pixel)] shl 16) or
-            (lut[Color.green(pixel)] shl 8) or
-            lut[Color.blue(pixel)]
+    return transformTonePixels(source, maxPixels, reuse) { pixel ->
+        (pixel and ALPHA_MASK) or (lut[Color.red(pixel)] shl 16) or
+            (lut[Color.green(pixel)] shl 8) or lut[Color.blue(pixel)]
     }
-    val result = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
-    result.setPixels(pixels, 0, source.width, 0, 0, source.width, source.height)
-    return result
 }
 
-/**
- * Applies warmth and tint as per-channel gains on linear light through the color table, then scales
- * saturation around the Rec. 709 luma of the adjusted pixel. The result is a new bitmap so the
- * session source stays intact for Reset and draft replay.
- */
-private fun color(source: Bitmap, operation: JpegEditOperation.Color, maxPixels: Long): Bitmap {
+private fun color(source: Bitmap, operation: JpegEditOperation.Color, maxPixels: Long, reuse: Boolean): Bitmap {
     if (operation.isNeutral) return source
-    guardPixels(source.width.toLong() * source.height, maxPixels)
     val lut = jpegColorLut(operation)
-    val pixels = IntArray(source.width * source.height)
-    source.getPixels(pixels, 0, source.width, 0, 0, source.width, source.height)
     val saturation = 1f + operation.deltaSaturation
-    for (index in pixels.indices) {
-        val pixel = pixels[index]
+    return transformTonePixels(source, maxPixels, reuse) { pixel ->
         val red = lut[Color.red(pixel)]
         val green = lut[256 + Color.green(pixel)]
         val blue = lut[512 + Color.blue(pixel)]
-        pixels[index] = if (operation.deltaSaturation == 0f) {
+        if (operation.deltaSaturation == 0f) {
             (pixel and ALPHA_MASK) or (red shl 16) or (green shl 8) or blue
         } else {
             val luma = LUMA_RED * red + LUMA_GREEN * green + LUMA_BLUE * blue
@@ -167,9 +185,31 @@ private fun color(source: Bitmap, operation: JpegEditOperation.Color, maxPixels:
                 saturatedChannel(blue, luma, saturation)
         }
     }
-    val result = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
-    result.setPixels(pixels, 0, source.width, 0, 0, source.width, source.height)
-    return result
+}
+
+private inline fun transformTonePixels(
+    source: Bitmap, maxPixels: Long, reuse: Boolean, transform: (Int) -> Int
+): Bitmap {
+    guardPixels(source.pixelCount, maxPixels)
+    val width = minOf(source.width, TONE_CHUNK_PIXELS)
+    val height = minOf(source.height, TONE_CHUNK_PIXELS / width)
+    val pixels = IntArray(width * height)
+    val result = if (reuse) source else Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
+    try {
+        for (y in 0 until source.height step height) {
+            val rows = minOf(height, source.height - y)
+            for (x in 0 until source.width step width) {
+                val columns = minOf(width, source.width - x)
+                source.getPixels(pixels, 0, columns, x, y, columns, rows)
+                for (index in 0 until columns * rows) pixels[index] = transform(pixels[index])
+                result.setPixels(pixels, 0, columns, x, y, columns, rows)
+            }
+        }
+        return result
+    } catch (error: Throwable) {
+        if (result !== source) result.recycle()
+        throw error
+    }
 }
 
 private fun saturatedChannel(value: Int, luma: Float, saturation: Float): Int =
@@ -218,32 +258,37 @@ private fun linearToSrgb(value: Float): Float {
     return (1.055f * Math.pow(value.coerceAtLeast(0f).toDouble(), 1 / 2.4).toFloat() - 0.055f).coerceAtLeast(0f)
 }
 
-/** Per-channel sums of the committed light deltas; the editor seeds slider positions from these. */
+/** Sum in slider ticks so undo and restored settings always land on the same exact step. */
 internal fun jpegLightTotals(operations: List<JpegEditOperation>): FloatArray {
-    val totals = FloatArray(4)
+    val totals = IntArray(4)
     for (operation in operations) {
         if (operation is JpegEditOperation.Light) {
-            totals[0] += operation.deltaExposure
-            totals[1] += operation.deltaContrast
-            totals[2] += operation.deltaHighlights
-            totals[3] += operation.deltaShadows
+            totals[0] += operation.deltaExposure.toToneTicks()
+            totals[1] += operation.deltaContrast.toToneTicks()
+            totals[2] += operation.deltaHighlights.toToneTicks()
+            totals[3] += operation.deltaShadows.toToneTicks()
         }
     }
-    return totals
+    return FloatArray(totals.size) { index ->
+        totals[index].toToneValue(if (index == 0) 2 * TONE_TICKS_PER_UNIT else TONE_TICKS_PER_UNIT)
+    }
 }
 
-/** Per-channel sums of the committed color deltas; the editor seeds slider positions from these. */
 internal fun jpegColorTotals(operations: List<JpegEditOperation>): FloatArray {
-    val totals = FloatArray(3)
+    val totals = IntArray(3)
     for (operation in operations) {
         if (operation is JpegEditOperation.Color) {
-            totals[0] += operation.deltaWarmth
-            totals[1] += operation.deltaTint
-            totals[2] += operation.deltaSaturation
+            totals[0] += operation.deltaWarmth.toToneTicks()
+            totals[1] += operation.deltaTint.toToneTicks()
+            totals[2] += operation.deltaSaturation.toToneTicks()
         }
     }
-    return totals
+    return FloatArray(totals.size) { totals[it].toToneValue(TONE_TICKS_PER_UNIT) }
 }
+
+internal fun Float.toToneTicks(): Int = if (isFinite()) (this * TONE_TICKS_PER_UNIT).roundToInt() else 0
+
+private fun Int.toToneValue(limit: Int): Float = coerceIn(-limit, limit) / TONE_TICKS_PER_UNIT.toFloat()
 
 internal data class JpegStraightenTransform(val width: Int, val height: Int, val matrix: Matrix)
 
@@ -295,6 +340,8 @@ internal fun decodeJpegOperation(value: String): JpegEditOperation? = when {
     else -> null
 }
 
+internal const val TONE_TICKS_PER_UNIT = 100
+private const val TONE_CHUNK_PIXELS = 64 * 1024
 private const val MIB = 1024L * 1024
 private const val ALPHA_MASK = 0xFF000000.toInt()
 

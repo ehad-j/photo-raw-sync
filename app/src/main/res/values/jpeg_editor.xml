@@ -16,7 +16,9 @@
     <string name="jpeg_editor_saturation">Saturation</string>
     <string name="jpeg_editor_done">Done</string>
     <string name="jpeg_editor_compare">Compare</string>
-    <string name="jpeg_editor_compare_hint">Hold to compare with the original</string>
+    <string name="jpeg_editor_compare_hint">Compare with the original</string>
+    <string name="jpeg_editor_showing_original">Showing original</string>
+    <string name="jpeg_editor_showing_edit">Showing edit</string>
     <string name="jpeg_editor_undo">Undo</string>
     <string name="jpeg_editor_reset">Reset</string>
     <string name="jpeg_editor_apply">Apply</string>

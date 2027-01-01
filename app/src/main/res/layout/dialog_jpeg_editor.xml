@@ -381,7 +381,7 @@
                     android:textAppearance="?attr/textAppearanceBodyMedium"
                     android:textColor="?attr/colorOnSurface" />
 
-                <com.google.android.material.slider.Slider
+                <com.eddboy.photorawsync.JpegAdjustmentSlider
                     android:id="@+id/jpeg_editor_light_exposure_slider"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
@@ -403,7 +403,7 @@
                     android:textAppearance="?attr/textAppearanceBodyMedium"
                     android:textColor="?attr/colorOnSurface" />
 
-                <com.google.android.material.slider.Slider
+                <com.eddboy.photorawsync.JpegAdjustmentSlider
                     android:id="@+id/jpeg_editor_light_contrast_slider"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
@@ -425,7 +425,7 @@
                     android:textAppearance="?attr/textAppearanceBodyMedium"
                     android:textColor="?attr/colorOnSurface" />
 
-                <com.google.android.material.slider.Slider
+                <com.eddboy.photorawsync.JpegAdjustmentSlider
                     android:id="@+id/jpeg_editor_light_highlights_slider"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
@@ -447,7 +447,7 @@
                     android:textAppearance="?attr/textAppearanceBodyMedium"
                     android:textColor="?attr/colorOnSurface" />
 
-                <com.google.android.material.slider.Slider
+                <com.eddboy.photorawsync.JpegAdjustmentSlider
                     android:id="@+id/jpeg_editor_light_shadows_slider"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
@@ -489,7 +489,7 @@
                     android:textAppearance="?attr/textAppearanceBodyMedium"
                     android:textColor="?attr/colorOnSurface" />
 
-                <com.google.android.material.slider.Slider
+                <com.eddboy.photorawsync.JpegAdjustmentSlider
                     android:id="@+id/jpeg_editor_color_warmth_slider"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
@@ -511,7 +511,7 @@
                     android:textAppearance="?attr/textAppearanceBodyMedium"
                     android:textColor="?attr/colorOnSurface" />
 
-                <com.google.android.material.slider.Slider
+                <com.eddboy.photorawsync.JpegAdjustmentSlider
                     android:id="@+id/jpeg_editor_color_tint_slider"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
@@ -533,7 +533,7 @@
                     android:textAppearance="?attr/textAppearanceBodyMedium"
                     android:textColor="?attr/colorOnSurface" />
 
-                <com.google.android.material.slider.Slider
+                <com.eddboy.photorawsync.JpegAdjustmentSlider
                     android:id="@+id/jpeg_editor_color_saturation_slider"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"

@@ -18,8 +18,10 @@ import android.os.SystemClock
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import android.provider.DocumentsProvider
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.ImageView
 import androidx.appcompat.app.AlertDialog
 import androidx.core.view.isVisible
@@ -1230,9 +1232,7 @@ class MediaImporterTest {
             assertTrue(view.requireViewById<View>(R.id.jpeg_editor_light_controls).isVisible)
             val exposure = view.requireViewById<Slider>(R.id.jpeg_editor_light_exposure_slider)
             exposure.layout(0, 0, 400, 60)
-            touch(exposure, MotionEvent.ACTION_DOWN, 200f, 30f)
-            exposure.value = 1f
-            touch(exposure, MotionEvent.ACTION_UP, 200f, 30f)
+            dragToneSlider(exposure, 1f)
             assertTrue(
                 "The exposure gesture did not brighten the preview",
                 Color.red(previewPixel(preview, 32, 16)) > baseline + 30
@@ -1285,9 +1285,7 @@ class MediaImporterTest {
             view.requireViewById<View>(R.id.jpeg_editor_light).performClick()
             val exposure = view.requireViewById<Slider>(R.id.jpeg_editor_light_exposure_slider)
             exposure.layout(0, 0, 400, 60)
-            touch(exposure, MotionEvent.ACTION_DOWN, 200f, 30f)
-            exposure.value = 0.5f
-            touch(exposure, MotionEvent.ACTION_UP, 200f, 30f)
+            dragToneSlider(exposure, 0.5f)
 
             val state = manager.saveFragmentInstanceState(editor)
             editor.dismiss()
@@ -1440,9 +1438,7 @@ class MediaImporterTest {
             assertTrue(view.requireViewById<View>(R.id.jpeg_editor_color_controls).isVisible)
             val warmth = view.requireViewById<Slider>(R.id.jpeg_editor_color_warmth_slider)
             warmth.layout(0, 0, 400, 60)
-            touch(warmth, MotionEvent.ACTION_DOWN, 200f, 30f)
-            warmth.value = 1f
-            touch(warmth, MotionEvent.ACTION_UP, 200f, 30f)
+            dragToneSlider(warmth, 1f)
             val warmed = previewPixel(preview, 32, 16)
             assertTrue("The warmth gesture did not redden the preview", Color.red(warmed) > baseline + 10)
             assertTrue("The warmth gesture did not cool the blue channel", Color.blue(warmed) < baseline - 10)
@@ -1495,9 +1491,7 @@ class MediaImporterTest {
             view.requireViewById<View>(R.id.jpeg_editor_color).performClick()
             val warmth = view.requireViewById<Slider>(R.id.jpeg_editor_color_warmth_slider)
             warmth.layout(0, 0, 400, 60)
-            touch(warmth, MotionEvent.ACTION_DOWN, 200f, 30f)
-            warmth.value = 1f
-            touch(warmth, MotionEvent.ACTION_UP, 200f, 30f)
+            dragToneSlider(warmth, 1f)
             view.requireViewById<View>(R.id.jpeg_editor_color_done).performClick()
             val edited = Color.red(previewPixel(preview, 32, 16))
             assertTrue("The warmth gesture did not redden the preview", edited > baseline + 10)
@@ -1506,8 +1500,12 @@ class MediaImporterTest {
             assertTrue(compare.isEnabled)
             touch(compare, MotionEvent.ACTION_DOWN, 10f, 10f)
             assertEquals(baseline.toFloat(), Color.red(previewPixel(preview, 32, 16)).toFloat(), 0f)
-            touch(compare, MotionEvent.ACTION_UP, 10f, 10f)
-            assertEquals(edited.toFloat(), Color.red(previewPixel(preview, 32, 16)).toFloat(), 0f)
+            touch(compare, MotionEvent.ACTION_CANCEL, 10f, 10f)
+            assertEquals(edited, Color.red(previewPixel(preview, 32, 16)))
+            assertTrue(compare.performAccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, null))
+            assertEquals(baseline, Color.red(previewPixel(preview, 32, 16)))
+            assertTrue(compare.performAccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, null))
+            assertEquals(edited, Color.red(previewPixel(preview, 32, 16)))
 
             assertTrue("Comparing consumed the draft", view.requireViewById<View>(R.id.jpeg_editor_undo).isEnabled)
             view.requireViewById<View>(R.id.jpeg_editor_save).performClick()
@@ -1546,9 +1544,7 @@ class MediaImporterTest {
             view.requireViewById<View>(R.id.jpeg_editor_color).performClick()
             val warmth = view.requireViewById<Slider>(R.id.jpeg_editor_color_warmth_slider)
             warmth.layout(0, 0, 400, 60)
-            touch(warmth, MotionEvent.ACTION_DOWN, 200f, 30f)
-            warmth.value = 0.5f
-            touch(warmth, MotionEvent.ACTION_UP, 200f, 30f)
+            dragToneSlider(warmth, 0.5f)
 
             val state = manager.saveFragmentInstanceState(editor)
             editor.dismiss()
@@ -1686,6 +1682,176 @@ class MediaImporterTest {
         } finally {
             controller.pause().stop().destroy()
         }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun toneSlidersReopenAtTheirExactEndpoints() = runBlocking {
+        withToneEditor("jpeg-tone-endpoint") { view ->
+            val color = view.requireViewById<View>(R.id.jpeg_editor_color)
+            color.performClick()
+            val warmth = view.requireViewById<Slider>(R.id.jpeg_editor_color_warmth_slider)
+            warmth.layout(0, 0, 400, 60)
+            for (value in listOf(-0.9f, 0.18f, -1f)) {
+                dragToneSlider(warmth, value)
+                assertEquals(value, warmth.value, 0.000001f)
+            }
+            view.requireViewById<View>(R.id.jpeg_editor_color_done).performClick()
+            color.performClick()
+            assertEquals(-1f, warmth.value, 0f)
+            val drawing = Bitmap.createBitmap(400, 60, Bitmap.Config.ARGB_8888)
+            try {
+                warmth.draw(Canvas(drawing))
+            } finally {
+                drawing.recycle()
+            }
+        }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun returningSaturationToZeroRestoresColorAndPreservesBothUndoEntries() = runBlocking {
+        withToneEditor("jpeg-tone-neutral") { view ->
+            val preview = view.requireViewById<ImageView>(R.id.jpeg_editor_preview)
+            val original = previewPixel(preview, 32, 16)
+            view.requireViewById<View>(R.id.jpeg_editor_color).performClick()
+            val saturation = view.requireViewById<Slider>(R.id.jpeg_editor_color_saturation_slider)
+            saturation.layout(0, 0, 400, 60)
+            dragToneSlider(saturation, -1f)
+            val gray = previewPixel(preview, 32, 16)
+            assertEquals(Color.red(gray), Color.blue(gray))
+
+            dragToneSlider(saturation, 0f)
+            assertEquals(original, previewPixel(preview, 32, 16))
+            view.requireViewById<View>(R.id.jpeg_editor_color_done).performClick()
+            val undo = view.requireViewById<View>(R.id.jpeg_editor_undo)
+            undo.performClick()
+            assertEquals(gray, previewPixel(preview, 32, 16))
+            undo.performClick()
+            assertEquals(original, previewPixel(preview, 32, 16))
+            assertFalse(undo.isEnabled)
+        }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun returningToZeroBeforeTheDraftDisplaysInvalidatesTheQueuedPreview() = runBlocking {
+        withToneEditor("jpeg-tone-stale") { view ->
+            val preview = view.requireViewById<ImageView>(R.id.jpeg_editor_preview)
+            val original = previewPixel(preview, 32, 16)
+            view.requireViewById<View>(R.id.jpeg_editor_light).performClick()
+            val exposure = view.requireViewById<Slider>(R.id.jpeg_editor_light_exposure_slider)
+            exposure.layout(0, 0, 400, 60)
+            touch(exposure, MotionEvent.ACTION_DOWN, 200f, 30f)
+            touch(exposure, MotionEvent.ACTION_MOVE, 10000f, 30f)
+            touch(exposure, MotionEvent.ACTION_MOVE, 200f, 30f)
+            touch(exposure, MotionEvent.ACTION_UP, 200f, 30f)
+            assertEquals(0f, exposure.value, 0.001f)
+            repeat(30) {
+                shadowOf(Looper.getMainLooper()).idle()
+                delay(10.milliseconds)
+            }
+            assertEquals(original, previewPixel(preview, 32, 16))
+            view.requireViewById<View>(R.id.jpeg_editor_light_done).performClick()
+            assertFalse(view.requireViewById<View>(R.id.jpeg_editor_undo).isEnabled)
+        }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun toneGestureUsesTheReleasePositionAndDiscardsCancellation() = runBlocking {
+        withToneEditor("jpeg-tone-release") { view ->
+            val preview = view.requireViewById<ImageView>(R.id.jpeg_editor_preview)
+            val original = previewPixel(preview, 32, 16)
+            view.requireViewById<View>(R.id.jpeg_editor_light).performClick()
+            val exposure = view.requireViewById<Slider>(R.id.jpeg_editor_light_exposure_slider)
+            exposure.layout(0, 0, 400, 60)
+            touch(exposure, MotionEvent.ACTION_DOWN, 200f, 30f)
+            touch(exposure, MotionEvent.ACTION_MOVE, 10000f, 30f)
+            touch(exposure, MotionEvent.ACTION_UP, 200f, 30f)
+            assertEquals(0f, exposure.value, 0.001f)
+            assertEquals(original, previewPixel(preview, 32, 16))
+
+            touch(exposure, MotionEvent.ACTION_DOWN, 200f, 30f)
+            touch(exposure, MotionEvent.ACTION_MOVE, 10000f, 30f)
+            touch(exposure, MotionEvent.ACTION_CANCEL, 10000f, 30f)
+            assertEquals(0f, exposure.value, 0.001f)
+            view.requireViewById<View>(R.id.jpeg_editor_light_done).performClick()
+            assertFalse(view.requireViewById<View>(R.id.jpeg_editor_undo).isEnabled)
+            assertEquals(original, previewPixel(preview, 32, 16))
+        }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun keyboardToneChangesEnterUndoHistory() = runBlocking {
+        withToneEditor("jpeg-tone-keyboard") { view ->
+            view.requireViewById<View>(R.id.jpeg_editor_light).performClick()
+            val exposure = view.requireViewById<Slider>(R.id.jpeg_editor_light_exposure_slider)
+            exposure.layout(0, 0, 400, 60)
+            val key = KeyEvent.KEYCODE_DPAD_RIGHT
+            assertTrue(exposure.onKeyDown(key, KeyEvent(KeyEvent.ACTION_DOWN, key)))
+            assertTrue(exposure.value > 0f)
+            view.requireViewById<View>(R.id.jpeg_editor_light_done).performClick()
+            assertTrue(view.requireViewById<View>(R.id.jpeg_editor_undo).isEnabled)
+            assertTrue(view.requireViewById<View>(R.id.jpeg_editor_save).isEnabled)
+        }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun toneRenderingProcessesTheFinalPartialBlockWithoutChangingTheSource() {
+        val source = Bitmap.createBitmap(317, 500, Bitmap.Config.ARGB_8888)
+        val original = Color.rgb(130, 95, 70)
+        source.eraseColor(original)
+        val exposure = JpegEditOperation.Light(1f, 0f, 0f, 0f)
+        val warm = JpegEditOperation.Color(1f, 0f, 0f)
+        val pixels = source.width.toLong() * source.height
+        val rendered = renderJpegEdit(source, listOf(exposure, warm), pixels)
+        try {
+            val light = jpegLightLut(exposure)
+            val color = jpegColorLut(warm)
+            val expected = Color.rgb(color[light[130]], color[256 + light[95]], color[512 + light[70]])
+            assertEquals(expected, rendered.getPixel(0, 0))
+            assertEquals(expected, rendered.getPixel(316, 499))
+            assertEquals(original, source.getPixel(316, 499))
+        } finally {
+            rendered.recycle()
+            source.recycle()
+        }
+    }
+
+    private suspend fun withToneEditor(name: String, check: suspend (View) -> Unit) {
+        val context = RuntimeEnvironment.getApplication()
+        val phone = files.newFolder(name)
+        writeSolidJpeg(phone.resolve("frame.jpg"), Color.rgb(170, 90, 50))
+        registerTestDocuments(context)
+        val folder = DocumentsContract.buildTreeDocumentUri(AUTHORITY, phone.name)
+        val file = GalleryImages(context).list(folder).single().primary
+        val controller = Robolectric.buildActivity(FragmentActivity::class.java).setup()
+        val manager = controller.get().supportFragmentManager
+        try {
+            val editor = JpegEditorDialog.create(folder, file)
+            editor.showNow(manager, JpegEditorDialog.TAG)
+            val view = editor.requireView()
+            withTimeout(5.seconds) {
+                while (!view.requireViewById<View>(R.id.jpeg_editor_light).isEnabled) {
+                    shadowOf(Looper.getMainLooper()).idle()
+                    delay(10.milliseconds)
+                }
+            }
+            check(view)
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    private fun dragToneSlider(slider: Slider, value: Float) {
+        fun xFor(setting: Float): Float = slider.trackSidePadding +
+            (setting - slider.valueFrom) / (slider.valueTo - slider.valueFrom) * slider.trackWidth
+        touch(slider, MotionEvent.ACTION_DOWN, xFor(slider.value), 30f)
+        touch(slider, MotionEvent.ACTION_MOVE, xFor(value), 30f)
+        touch(slider, MotionEvent.ACTION_UP, xFor(value), 30f)
     }
 
     private fun previewPixel(preview: ImageView, x: Int, y: Int): Int {
