@@ -24,7 +24,7 @@ Update this table in the same change as each slice. Mark the slice **In progress
 | Crop, flip, straighten, and edit history | Done | Debug build, 81 unit tests, and lint passed. Regression tests cover retaining the full rotated photo, fitting the live preview, multi-event free crop, fixed-ratio edge limits, cancelling a crop, restoring a pending angle, and exporting after Reset. Fold and physical-device checks remain in the final slice. |
 | Light controls | Planned | Reuses editor state and renderer |
 | Color controls and original comparison | Planned | Completes the basic toolset |
-| Gallery and device verification | Planned | Verify the full workflow and update user help |
+| Gallery and device verification | In progress | Emulator verification passed on the Z Fold 6 AVD (API 36) with generated fixtures: manual-folder Sync deduplicated identical-content JPEGs; pencil sits below the toolbar on the 353 dp cover; rotate, Undo, straighten with white fills, and 1:1 crop drag behave as specified; Save as copy exported a full-resolution 1:1 crop with matching framing, an unrated standalone tile, and a collision-safe `(2)` name; EXIF orientation 6 previewed portrait and exported normalized 1600 × 1200; Save over the pair kept its 3-star rating, RAW pairing, and untouched RAF bytes; re-Sync reported "Imported 0" and recognized the edited pair; the JPEG/RAW toggle showed the RAF embedded preview; the video page played and swiped to photos; an unsaved draft survived unfolding, and Discard left the JPEG byte-identical. Remaining: physical-device memory and real camera JPEG checks, and the README update once the Light and Color slices land. |
 
 ## Implementation slices
 
