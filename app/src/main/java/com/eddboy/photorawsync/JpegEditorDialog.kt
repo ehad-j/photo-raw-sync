@@ -48,7 +48,7 @@ internal val MediaDocument.canEditJpeg: Boolean
     get() = !isVideo && !isRaw && (isJpeg || mime.equals("image/jpeg", ignoreCase = true))
 
 internal class JpegEditorDialog : DialogFragment(R.layout.dialog_jpeg_editor) {
-    private enum class ToolMode { NONE, CROP, STRAIGHTEN, LIGHT }
+    internal enum class ToolMode { NONE, CROP, STRAIGHTEN, LIGHT, COLOR }
 
     private val operations = mutableListOf<JpegEditOperation>()
     private val saveSession by lazy { ViewModelProvider(this)[JpegSaveSession::class.java] }
@@ -63,8 +63,8 @@ internal class JpegEditorDialog : DialogFragment(R.layout.dialog_jpeg_editor) {
     private var pendingAngle = 0f
     private var exitToolMode: (() -> Unit)? = null
     private val previewSync = Any()
-    private var lightPreviewJob: Job? = null
-    private var lightPreviewVersion = 0
+    private var tonePreviewJob: Job? = null
+    private var tonePreviewVersion = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -129,13 +129,22 @@ internal class JpegEditorDialog : DialogFragment(R.layout.dialog_jpeg_editor) {
         val straightenCancel = view.findViewById<View>(R.id.jpeg_editor_straighten_cancel)
         val straightenApply = view.findViewById<View>(R.id.jpeg_editor_straighten_apply)
         val light = view.findViewById<View>(R.id.jpeg_editor_light)
+        val color = view.findViewById<View>(R.id.jpeg_editor_color)
+        val compare = view.findViewById<View>(R.id.jpeg_editor_compare)
         val lightControls = view.findViewById<LinearLayout>(R.id.jpeg_editor_light_controls)
+        val colorControls = view.findViewById<LinearLayout>(R.id.jpeg_editor_color_controls)
         val lightDone = view.findViewById<View>(R.id.jpeg_editor_light_done)
+        val colorDone = view.findViewById<View>(R.id.jpeg_editor_color_done)
         val lightSliders = listOf(
             view.findViewById<Slider>(R.id.jpeg_editor_light_exposure_slider),
             view.findViewById<Slider>(R.id.jpeg_editor_light_contrast_slider),
             view.findViewById<Slider>(R.id.jpeg_editor_light_highlights_slider),
             view.findViewById<Slider>(R.id.jpeg_editor_light_shadows_slider)
+        )
+        val colorSliders = listOf(
+            view.findViewById<Slider>(R.id.jpeg_editor_color_warmth_slider),
+            view.findViewById<Slider>(R.id.jpeg_editor_color_tint_slider),
+            view.findViewById<Slider>(R.id.jpeg_editor_color_saturation_slider)
         )
         val status = view.findViewById<TextView>(R.id.jpeg_editor_save_status)
         val context = requireContext().applicationContext
@@ -149,12 +158,29 @@ internal class JpegEditorDialog : DialogFragment(R.layout.dialog_jpeg_editor) {
             lightSliders[index].valueTo = LIGHT_SLIDER_RANGE
         }
         lightSliders.forEach { it.stepSize = LIGHT_SLIDER_STEP }
+        colorSliders.forEach {
+            it.valueFrom = -COLOR_SLIDER_RANGE
+            it.valueTo = COLOR_SLIDER_RANGE
+            it.stepSize = COLOR_SLIDER_STEP
+        }
+        val lightGestureStart = floatArrayOf(0f, 0f, 0f, 0f)
+        val colorGestureStart = floatArrayOf(0f, 0f, 0f)
+        val tonePanels = listOf(
+            TonePanel(
+                ToolMode.LIGHT, light, lightControls, lightDone, lightSliders, lightGestureStart,
+                ::jpegLightTotals
+            ) { deltas -> JpegEditOperation.Light(deltas[0], deltas[1], deltas[2], deltas[3]) },
+            TonePanel(
+                ToolMode.COLOR, color, colorControls, colorDone, colorSliders, colorGestureStart,
+                ::jpegColorTotals
+            ) { deltas -> JpegEditOperation.Color(deltas[0], deltas[1], deltas[2]) }
+        )
         var previewReady = false
 
-        fun cancelLightPreview() {
-            lightPreviewJob?.cancel()
-            lightPreviewVersion++
-            lightPreviewJob = null
+        fun cancelTonePreview() {
+            tonePreviewJob?.cancel()
+            tonePreviewVersion++
+            tonePreviewJob = null
         }
 
         fun refreshControls() {
@@ -165,7 +191,11 @@ internal class JpegEditorDialog : DialogFragment(R.layout.dialog_jpeg_editor) {
             crop.isEnabled = idle
             flip.isEnabled = idle
             straighten.isEnabled = idle
-            light.isEnabled = idle
+            tonePanels.forEach { panel ->
+                panel.button.isEnabled = idle
+                panel.controls.isVisible = toolMode == panel.mode
+            }
+            compare.isEnabled = idle && operations.isNotEmpty()
             undo.isEnabled = idle && operations.isNotEmpty()
             reset.isEnabled = idle && operations.isNotEmpty()
             copy.isEnabled = idle
@@ -174,7 +204,6 @@ internal class JpegEditorDialog : DialogFragment(R.layout.dialog_jpeg_editor) {
             normalControls.isVisible = toolMode == ToolMode.NONE
             cropControls.isVisible = toolMode == ToolMode.CROP
             straightenControls.isVisible = toolMode == ToolMode.STRAIGHTEN
-            lightControls.isVisible = toolMode == ToolMode.LIGHT
             val message = when (state) {
                 is JpegSaveState.Saving -> if (state.overwrite) R.string.jpeg_editor_saving else R.string.jpeg_editor_saving_copy
                 is JpegSaveState.Failed -> state.message
@@ -240,13 +269,13 @@ internal class JpegEditorDialog : DialogFragment(R.layout.dialog_jpeg_editor) {
             when (toolMode) {
                 ToolMode.CROP -> syncCropOverlay()
                 ToolMode.STRAIGHTEN -> tiltPreview(slider.value)
-                ToolMode.LIGHT, ToolMode.NONE -> Unit
+                ToolMode.LIGHT, ToolMode.COLOR, ToolMode.NONE -> Unit
             }
         }
 
         fun commit(operation: JpegEditOperation): Boolean {
             val source = previewSource ?: return false
-            cancelLightPreview()
+            cancelTonePreview()
             val rendered = try {
                 renderJpegEdit(source, operations + operation, jpegEditPixelBudget(context))
             } catch (_: JpegExportTooLarge) {
@@ -269,7 +298,7 @@ internal class JpegEditorDialog : DialogFragment(R.layout.dialog_jpeg_editor) {
 
         fun rerender(updated: List<JpegEditOperation>) {
             val source = previewSource ?: return
-            cancelLightPreview()
+            cancelTonePreview()
             val rendered = try {
                 renderJpegEdit(source, updated, jpegEditPixelBudget(context))
             } catch (_: JpegExportTooLarge) {
@@ -315,35 +344,33 @@ internal class JpegEditorDialog : DialogFragment(R.layout.dialog_jpeg_editor) {
             refreshControls()
         }
 
-        val lightGestureStart = floatArrayOf(0f, 0f, 0f, 0f)
-
-        fun beginLightMode() {
-            toolMode = ToolMode.LIGHT
-            val totals = jpegLightTotals(operations)
-            lightSliders.forEachIndexed { channel, lightSlider ->
-                lightSlider.value = totals[channel]
-                lightGestureStart[channel] = lightSlider.value
+        fun beginToneMode(panel: TonePanel) {
+            toolMode = panel.mode
+            val totals = panel.totals(operations)
+            panel.sliders.forEachIndexed { channel, slider ->
+                slider.value = totals[channel]
+                panel.gestureStart[channel] = slider.value
             }
             refreshControls()
         }
 
-        fun endLightMode() {
-            cancelLightPreview()
+        fun endToneMode() {
+            cancelTonePreview()
             toolMode = ToolMode.NONE
             refreshControls()
         }
 
         /** Renders the committed operations plus the in-flight slider delta, dropping stale results. */
-        fun requestLightPreview(channel: Int) {
-            if (toolMode != ToolMode.LIGHT) return
+        fun requestTonePreview(panel: TonePanel, channel: Int) {
+            if (toolMode != panel.mode) return
             val source = previewSource ?: return
-            val delta = lightSliders[channel].value - lightGestureStart[channel]
-            if (abs(delta) < LIGHT_COMMIT_EPSILON) return
-            val deltas = floatArrayOf(0f, 0f, 0f, 0f)
+            val delta = panel.sliders[channel].value - panel.gestureStart[channel]
+            if (abs(delta) < TONE_COMMIT_EPSILON) return
+            val deltas = FloatArray(panel.sliders.size)
             deltas[channel] = delta
-            val draft = operations.toList() + JpegEditOperation.Light(deltas[0], deltas[1], deltas[2], deltas[3])
-            val version = ++lightPreviewVersion
-            lightPreviewJob = viewLifecycleOwner.lifecycleScope.launch {
+            val draft = operations.toList() + panel.operationAt(deltas)
+            val version = ++tonePreviewVersion
+            tonePreviewJob = viewLifecycleOwner.lifecycleScope.launch {
                 val rendered = withContext(Dispatchers.Default) {
                     synchronized(previewSync) {
                         if (previewSource !== source) return@withContext null
@@ -356,7 +383,7 @@ internal class JpegEditorDialog : DialogFragment(R.layout.dialog_jpeg_editor) {
                         }
                     }
                 } ?: return@launch
-                if (version != lightPreviewVersion || previewSource !== source) {
+                if (version != tonePreviewVersion || previewSource !== source) {
                     rendered.recycle()
                     return@launch
                 }
@@ -368,19 +395,19 @@ internal class JpegEditorDialog : DialogFragment(R.layout.dialog_jpeg_editor) {
         }
 
         /** Commits one slider gesture as a single undo entry; repeated drags accumulate deltas. */
-        fun commitLightGesture(channel: Int) {
-            val lightSlider = lightSliders[channel]
-            val delta = lightSlider.value - lightGestureStart[channel]
-            if (abs(delta) < LIGHT_COMMIT_EPSILON) {
-                lightGestureStart[channel] = lightSlider.value
+        fun commitToneGesture(panel: TonePanel, channel: Int) {
+            val slider = panel.sliders[channel]
+            val delta = slider.value - panel.gestureStart[channel]
+            if (abs(delta) < TONE_COMMIT_EPSILON) {
+                panel.gestureStart[channel] = slider.value
                 return
             }
-            val deltas = floatArrayOf(0f, 0f, 0f, 0f)
+            val deltas = FloatArray(panel.sliders.size)
             deltas[channel] = delta
-            if (commit(JpegEditOperation.Light(deltas[0], deltas[1], deltas[2], deltas[3]))) {
-                lightGestureStart[channel] = lightSlider.value
+            if (commit(panel.operationAt(deltas))) {
+                panel.gestureStart[channel] = slider.value
             } else {
-                lightSlider.value = lightGestureStart[channel]
+                slider.value = panel.gestureStart[channel]
                 rerender(operations.toList())
             }
         }
@@ -389,7 +416,7 @@ internal class JpegEditorDialog : DialogFragment(R.layout.dialog_jpeg_editor) {
             when (toolMode) {
                 ToolMode.CROP -> endCropMode()
                 ToolMode.STRAIGHTEN -> endStraightenMode()
-                ToolMode.LIGHT -> endLightMode()
+                ToolMode.LIGHT, ToolMode.COLOR -> endToneMode()
                 ToolMode.NONE -> Unit
             }
         }
@@ -404,8 +431,10 @@ internal class JpegEditorDialog : DialogFragment(R.layout.dialog_jpeg_editor) {
         reset.setOnClickListener { rerender(emptyList()) }
         crop.setOnClickListener { beginCropMode() }
         straighten.setOnClickListener { beginStraightenMode() }
-        light.setOnClickListener { beginLightMode() }
-        lightDone.setOnClickListener { endLightMode() }
+        tonePanels.forEach { panel ->
+            panel.button.setOnClickListener { beginToneMode(panel) }
+            panel.done.setOnClickListener { endToneMode() }
+        }
         ratios.check(pendingRatio)
         ratios.addOnButtonCheckedListener { _, checkedId, isChecked ->
             if (isChecked) {
@@ -435,16 +464,36 @@ internal class JpegEditorDialog : DialogFragment(R.layout.dialog_jpeg_editor) {
                 fitPreview()
             }
         }
-        lightSliders.forEachIndexed { channel, lightSlider ->
-            lightSlider.setOnTouchListener { _, event ->
-                when (event.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> lightGestureStart[channel] = lightSlider.value
-                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> commitLightGesture(channel)
+        tonePanels.forEach { panel ->
+            panel.sliders.forEachIndexed { channel, slider ->
+                slider.setOnTouchListener { _, event ->
+                    when (event.actionMasked) {
+                        MotionEvent.ACTION_DOWN -> panel.gestureStart[channel] = slider.value
+                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> commitToneGesture(panel, channel)
+                    }
+                    false
                 }
-                false
+                slider.addOnChangeListener { _, _, fromUser ->
+                    if (fromUser) requestTonePreview(panel, channel)
+                }
             }
-            lightSlider.addOnChangeListener { _, _, fromUser ->
-                if (fromUser) requestLightPreview(channel)
+        }
+        compare.setOnTouchListener { _, event ->
+            val source = previewSource
+            if (source == null) return@setOnTouchListener false
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    cancelTonePreview()
+                    preview.setImageBitmap(source)
+                    fitPreview()
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    preview.setImageBitmap(previewShown ?: source)
+                    fitPreview()
+                    true
+                }
+                else -> false
             }
         }
         copy.setOnClickListener {
@@ -489,7 +538,7 @@ internal class JpegEditorDialog : DialogFragment(R.layout.dialog_jpeg_editor) {
                 when (toolMode) {
                     ToolMode.CROP -> beginCropMode()
                     ToolMode.STRAIGHTEN -> beginStraightenMode()
-                    ToolMode.LIGHT -> beginLightMode()
+                    ToolMode.LIGHT, ToolMode.COLOR -> beginToneMode(tonePanels.single { it.mode == toolMode })
                     ToolMode.NONE -> Unit
                 }
             }
@@ -545,9 +594,9 @@ internal class JpegEditorDialog : DialogFragment(R.layout.dialog_jpeg_editor) {
 
     override fun onDestroyView() {
         exitToolMode = null
-        lightPreviewJob?.cancel()
-        lightPreviewVersion++
-        lightPreviewJob = null
+        tonePreviewJob?.cancel()
+        tonePreviewVersion++
+        tonePreviewJob = null
         discardDialog?.dismiss()
         // A light preview may still be rendering the source on a worker; wait for it before recycling.
         synchronized(previewSync) {
@@ -577,7 +626,9 @@ internal class JpegEditorDialog : DialogFragment(R.layout.dialog_jpeg_editor) {
         const val LIGHT_EXPOSURE_RANGE = 2f
         const val LIGHT_SLIDER_RANGE = 1f
         const val LIGHT_SLIDER_STEP = 0.01f
-        private const val LIGHT_COMMIT_EPSILON = 0.005f
+        const val COLOR_SLIDER_RANGE = 1f
+        const val COLOR_SLIDER_STEP = 0.01f
+        private const val TONE_COMMIT_EPSILON = 0.005f
         private const val FULL_CROP_EPSILON = 0.002f
 
         fun create(folder: Uri, media: MediaDocument) = JpegEditorDialog().apply {
@@ -590,6 +641,18 @@ internal class JpegEditorDialog : DialogFragment(R.layout.dialog_jpeg_editor) {
         }
     }
 }
+
+/** One slider panel of the editor; its sliders commit tone operations through the shared pipeline. */
+private class TonePanel(
+    val mode: JpegEditorDialog.ToolMode,
+    val button: View,
+    val controls: LinearLayout,
+    val done: View,
+    val sliders: List<Slider>,
+    val gestureStart: FloatArray,
+    val totals: (List<JpegEditOperation>) -> FloatArray,
+    val operationAt: (FloatArray) -> JpegEditOperation
+)
 
 internal sealed interface JpegSaveState {
     data object Idle : JpegSaveState

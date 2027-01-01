@@ -1309,6 +1309,267 @@ class MediaImporterTest {
         }
     }
 
+    @Test
+    fun colorLutShapesWarmthAndTint() {
+        val neutral = jpegColorLut(JpegEditOperation.Color(0f, 0f, 0f))
+        assertTrue(neutral.indices.all { neutral[it] == it % 256 })
+
+        val warm = jpegColorLut(JpegEditOperation.Color(1f, 0f, 0f))
+        assertTrue(warm[128] > 128)
+        assertEquals(128, warm[256 + 128])
+        assertTrue(warm[512 + 128] < 128)
+        assertEquals(0, warm[0])
+        assertEquals(255, warm[255])
+        assertTrue(warm[512 + 255] < 255)
+
+        val cool = jpegColorLut(JpegEditOperation.Color(-1f, 0f, 0f))
+        assertTrue(cool[128] < 128)
+        assertTrue(cool[512 + 128] > 128)
+
+        val green = jpegColorLut(JpegEditOperation.Color(0f, -1f, 0f))
+        assertTrue(green[256 + 128] > 128)
+        val magenta = jpegColorLut(JpegEditOperation.Color(0f, 1f, 0f))
+        assertTrue(magenta[256 + 128] < 128)
+        assertEquals(128, magenta[128])
+    }
+
+    @Test
+    fun colorOperationSurvivesDraftEncodingAndSumsPerChannel() {
+        val gesture = JpegEditOperation.Color(0.5f, -0.25f, 0.75f)
+        assertEquals(gesture, decodeJpegOperation(gesture.encode()))
+        assertTrue(JpegEditOperation.Color(0f, 0f, 0f).isNeutral)
+        assertFalse(gesture.isNeutral)
+        val totals = jpegColorTotals(
+            listOf(
+                JpegEditOperation.Color(0.5f, 0f, 0f),
+                JpegEditOperation.RotateQuarter,
+                JpegEditOperation.Color(-0.2f, 0.1f, 0f)
+            )
+        )
+        assertEquals(0.3f, totals[0], 0.0001f)
+        assertEquals(0.1f, totals[1], 0.0001f)
+        assertEquals(0f, totals[2], 0.0001f)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun colorAdjustmentsExportThroughSaveCopyAndReplace() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val phone = files.newFolder("jpeg-color-export")
+        writeGrayJpeg(phone.resolve("gray.jpg"), 128)
+        writeSolidJpeg(phone.resolve("red.jpg"), Color.rgb(200, 40, 40))
+        registerTestDocuments(context)
+        val folder = DocumentsContract.buildTreeDocumentUri(AUTHORITY, phone.name)
+        val listed = GalleryImages(context).list(folder)
+        val gray = listed.single { it.primary.name == "gray.jpg" }.primary
+        val red = listed.single { it.primary.name == "red.jpg" }.primary
+        val export = JpegEditExport(context)
+
+        val copyName = export.saveCopy(folder, gray.uri, listOf(JpegEditOperation.Color(1f, 0f, 0f)))
+        val copy = requireNotNull(BitmapFactory.decodeFile(phone.resolve(copyName).absolutePath))
+        val warmed = copy.getPixel(32, 16)
+        copy.recycle()
+        assertTrue("Warmth export kept red at ${Color.red(warmed)}", Color.red(warmed) in 138..162)
+        assertTrue("Warmth export kept blue at ${Color.blue(warmed)}", Color.blue(warmed) in 90..112)
+
+        val digest = fingerprintMedia(context.contentResolver, red)
+        val replaced = export.replace(
+            folder,
+            JpegEditTarget(red.uri, red.name, red.galleryFolder),
+            listOf(JpegEditOperation.Color(0f, 0f, -1f)),
+            digest
+        )
+        assertEquals("red.jpg", replaced.name)
+        val output = requireNotNull(BitmapFactory.decodeFile(phone.resolve(replaced.name).absolutePath))
+        val drained = output.getPixel(32, 16)
+        output.recycle()
+        assertTrue(
+            "Desaturation export kept channels apart at $drained",
+            abs(Color.red(drained) - Color.green(drained)) <= 6 &&
+                abs(Color.green(drained) - Color.blue(drained)) <= 6
+        )
+        assertTrue("Desaturation export landed at $drained", Color.green(drained) in 68..80)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun colorAndLightAdjustmentsCombineInCommitOrder() {
+        val context = RuntimeEnvironment.getApplication()
+        val source = Bitmap.createBitmap(64, 32, Bitmap.Config.ARGB_8888)
+        source.eraseColor(Color.rgb(128, 128, 128))
+        val rendered = renderJpegEdit(
+            source,
+            listOf(JpegEditOperation.Light(1f, 0f, 0f, 0f), JpegEditOperation.Color(1f, 0f, 0f)),
+            jpegEditPixelBudget(context)
+        )
+        val pixel = rendered.getPixel(32, 16)
+        rendered.recycle()
+        source.recycle()
+        assertTrue("Exposure did not lift the red channel", Color.red(pixel) in 194..214)
+        assertTrue("Exposure and warmth did not stack", Color.red(pixel) > Color.green(pixel))
+        assertTrue("Warmth did not cool the blue channel", Color.blue(pixel) in 129..149)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun colorSliderGestureCommitsOneEditAndUndoRevertsIt() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val phone = files.newFolder("jpeg-color")
+        writeGrayJpeg(phone.resolve("frame.jpg"), 128)
+        registerTestDocuments(context)
+        val folder = DocumentsContract.buildTreeDocumentUri(AUTHORITY, phone.name)
+        val file = GalleryImages(context).list(folder).single().primary
+        val controller = Robolectric.buildActivity(FragmentActivity::class.java).setup()
+        val manager = controller.get().supportFragmentManager
+        suspend fun await(condition: () -> Boolean) = withTimeout(5.seconds) {
+            while (!condition()) {
+                shadowOf(Looper.getMainLooper()).idle()
+                delay(10.milliseconds)
+            }
+        }
+        try {
+            val editor = JpegEditorDialog.create(folder, file)
+            editor.showNow(manager, JpegEditorDialog.TAG)
+            val view = editor.requireView()
+            val preview = view.requireViewById<ImageView>(R.id.jpeg_editor_preview)
+            await { view.requireViewById<View>(R.id.jpeg_editor_color).isEnabled }
+            assertFalse(view.requireViewById<View>(R.id.jpeg_editor_compare).isEnabled)
+            val baseline = Color.red(previewPixel(preview, 32, 16))
+
+            view.requireViewById<View>(R.id.jpeg_editor_color).performClick()
+            assertTrue(view.requireViewById<View>(R.id.jpeg_editor_color_controls).isVisible)
+            val warmth = view.requireViewById<Slider>(R.id.jpeg_editor_color_warmth_slider)
+            warmth.layout(0, 0, 400, 60)
+            touch(warmth, MotionEvent.ACTION_DOWN, 200f, 30f)
+            warmth.value = 1f
+            touch(warmth, MotionEvent.ACTION_UP, 200f, 30f)
+            val warmed = previewPixel(preview, 32, 16)
+            assertTrue("The warmth gesture did not redden the preview", Color.red(warmed) > baseline + 10)
+            assertTrue("The warmth gesture did not cool the blue channel", Color.blue(warmed) < baseline - 10)
+
+            view.requireViewById<View>(R.id.jpeg_editor_color_done).performClick()
+            assertFalse(view.requireViewById<View>(R.id.jpeg_editor_color_controls).isVisible)
+            val undo = view.requireViewById<View>(R.id.jpeg_editor_undo)
+            val save = view.requireViewById<View>(R.id.jpeg_editor_save)
+            assertTrue(undo.isEnabled)
+            assertTrue(save.isEnabled)
+            assertTrue(view.requireViewById<View>(R.id.jpeg_editor_compare).isEnabled)
+            undo.performClick()
+            assertEquals(baseline.toFloat(), Color.red(previewPixel(preview, 32, 16)).toFloat(), 0f)
+            assertFalse(undo.isEnabled)
+            assertFalse(save.isEnabled)
+            assertFalse(view.requireViewById<View>(R.id.jpeg_editor_compare).isEnabled)
+
+            view.requireViewById<View>(R.id.jpeg_editor_color).performClick()
+            assertEquals(0f, warmth.value, 0.001f)
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun compareHoldShowsSourceAndSaveStillExportsTheEdit() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val phone = files.newFolder("jpeg-compare")
+        writeGrayJpeg(phone.resolve("frame.jpg"), 128)
+        registerTestDocuments(context)
+        val folder = DocumentsContract.buildTreeDocumentUri(AUTHORITY, phone.name)
+        val file = GalleryImages(context).list(folder).single().primary
+        val controller = Robolectric.buildActivity(FragmentActivity::class.java).setup()
+        val manager = controller.get().supportFragmentManager
+        suspend fun await(condition: () -> Boolean) = withTimeout(5.seconds) {
+            while (!condition()) {
+                shadowOf(Looper.getMainLooper()).idle()
+                delay(10.milliseconds)
+            }
+        }
+        try {
+            val editor = JpegEditorDialog.create(folder, file)
+            editor.showNow(manager, JpegEditorDialog.TAG)
+            val view = editor.requireView()
+            val preview = view.requireViewById<ImageView>(R.id.jpeg_editor_preview)
+            await { view.requireViewById<View>(R.id.jpeg_editor_color).isEnabled }
+            val baseline = Color.red(previewPixel(preview, 32, 16))
+
+            view.requireViewById<View>(R.id.jpeg_editor_color).performClick()
+            val warmth = view.requireViewById<Slider>(R.id.jpeg_editor_color_warmth_slider)
+            warmth.layout(0, 0, 400, 60)
+            touch(warmth, MotionEvent.ACTION_DOWN, 200f, 30f)
+            warmth.value = 1f
+            touch(warmth, MotionEvent.ACTION_UP, 200f, 30f)
+            view.requireViewById<View>(R.id.jpeg_editor_color_done).performClick()
+            val edited = Color.red(previewPixel(preview, 32, 16))
+            assertTrue("The warmth gesture did not redden the preview", edited > baseline + 10)
+
+            val compare = view.requireViewById<View>(R.id.jpeg_editor_compare)
+            assertTrue(compare.isEnabled)
+            touch(compare, MotionEvent.ACTION_DOWN, 10f, 10f)
+            assertEquals(baseline.toFloat(), Color.red(previewPixel(preview, 32, 16)).toFloat(), 0f)
+            touch(compare, MotionEvent.ACTION_UP, 10f, 10f)
+            assertEquals(edited.toFloat(), Color.red(previewPixel(preview, 32, 16)).toFloat(), 0f)
+
+            assertTrue("Comparing consumed the draft", view.requireViewById<View>(R.id.jpeg_editor_undo).isEnabled)
+            view.requireViewById<View>(R.id.jpeg_editor_save).performClick()
+            await { !editor.isVisible }
+            val saved = requireNotNull(BitmapFactory.decodeFile(phone.resolve("frame.jpg").absolutePath))
+            val savedRed = Color.red(saved.getPixel(32, 16))
+            saved.recycle()
+            assertTrue("Save after comparing stayed at $savedRed", savedRed > baseline + 10)
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun colorCommittedGesturesRestoreSlidersAfterRecreation() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val phone = files.newFolder("jpeg-color-draft")
+        writeGrayJpeg(phone.resolve("frame.jpg"), 128)
+        registerTestDocuments(context)
+        val folder = DocumentsContract.buildTreeDocumentUri(AUTHORITY, phone.name)
+        val file = GalleryImages(context).list(folder).single().primary
+        val controller = Robolectric.buildActivity(FragmentActivity::class.java).setup()
+        val manager = controller.get().supportFragmentManager
+        suspend fun await(condition: () -> Boolean) = withTimeout(5.seconds) {
+            while (!condition()) {
+                shadowOf(Looper.getMainLooper()).idle()
+                delay(10.milliseconds)
+            }
+        }
+        try {
+            val editor = JpegEditorDialog.create(folder, file)
+            editor.showNow(manager, JpegEditorDialog.TAG)
+            val view = editor.requireView()
+            await { view.requireViewById<View>(R.id.jpeg_editor_color).isEnabled }
+            view.requireViewById<View>(R.id.jpeg_editor_color).performClick()
+            val warmth = view.requireViewById<Slider>(R.id.jpeg_editor_color_warmth_slider)
+            warmth.layout(0, 0, 400, 60)
+            touch(warmth, MotionEvent.ACTION_DOWN, 200f, 30f)
+            warmth.value = 0.5f
+            touch(warmth, MotionEvent.ACTION_UP, 200f, 30f)
+
+            val state = manager.saveFragmentInstanceState(editor)
+            editor.dismiss()
+            manager.executePendingTransactions()
+
+            val restored = JpegEditorDialog.create(folder, file)
+            restored.setInitialSavedState(state)
+            restored.showNow(manager, JpegEditorDialog.TAG)
+            val restoredView = restored.requireView()
+            await { restoredView.requireViewById<View>(R.id.jpeg_editor_loading).visibility == View.GONE }
+            assertTrue(restoredView.requireViewById<View>(R.id.jpeg_editor_color_controls).isVisible)
+            val restoredWarmth = restoredView.requireViewById<Slider>(R.id.jpeg_editor_color_warmth_slider)
+            assertEquals(0.5f, restoredWarmth.value, 0.001f)
+            restoredView.requireViewById<View>(R.id.jpeg_editor_color_done).performClick()
+            assertTrue(restoredView.requireViewById<View>(R.id.jpeg_editor_undo).isEnabled)
+            restored.dismiss()
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
     private fun previewPixel(preview: ImageView, x: Int, y: Int): Int {
         val drawable = requireNotNull(preview.drawable)
         return (drawable as BitmapDrawable).bitmap.getPixel(x, y)
@@ -1336,9 +1597,11 @@ class MediaImporterTest {
         bitmap.recycle()
     }
 
-    private fun writeGrayJpeg(file: File, level: Int) {
+    private fun writeGrayJpeg(file: File, level: Int) = writeSolidJpeg(file, Color.rgb(level, level, level))
+
+    private fun writeSolidJpeg(file: File, color: Int) {
         val bitmap = Bitmap.createBitmap(64, 32, Bitmap.Config.ARGB_8888)
-        bitmap.eraseColor(Color.rgb(level, level, level))
+        bitmap.eraseColor(color)
         file.outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it)) }
         bitmap.recycle()
     }
