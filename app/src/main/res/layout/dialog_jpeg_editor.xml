@@ -302,6 +302,7 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
+                android:saveEnabled="false"
                 android:contentDescription="@string/jpeg_editor_straighten_angle" />
 
             <com.google.android.material.button.MaterialButton

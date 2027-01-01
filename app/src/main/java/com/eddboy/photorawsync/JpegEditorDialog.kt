@@ -55,7 +55,6 @@ internal class JpegEditorDialog : DialogFragment(R.layout.dialog_jpeg_editor) {
     private var previewShown: Bitmap? = null
     private var toolMode = ToolMode.NONE
     private var cropDraft: RectF? = null
-    private var cropRatioPending = false
     private var pendingRatio = R.id.jpeg_editor_ratio_original
     private var pendingAngle = 0f
     private var exitToolMode: (() -> Unit)? = null
@@ -139,7 +138,7 @@ internal class JpegEditorDialog : DialogFragment(R.layout.dialog_jpeg_editor) {
             straighten.isEnabled = idle
             undo.isEnabled = idle && operations.isNotEmpty()
             reset.isEnabled = idle && operations.isNotEmpty()
-            copy.isEnabled = idle && operations.isNotEmpty()
+            copy.isEnabled = idle
             save.isEnabled = idle && operations.isNotEmpty()
             cancel.isEnabled = !saving
             normalControls.isVisible = toolMode == ToolMode.NONE
@@ -179,26 +178,25 @@ internal class JpegEditorDialog : DialogFragment(R.layout.dialog_jpeg_editor) {
         fun tiltPreview(angle: Float) {
             val drawable = preview.drawable ?: return
             if (preview.width == 0 || preview.height == 0) return
-            val bounds = RectF(0f, 0f, drawable.intrinsicWidth.toFloat(), drawable.intrinsicHeight.toFloat())
+            val transform = jpegStraightenTransform(drawable.intrinsicWidth, drawable.intrinsicHeight, angle)
+            val bounds = RectF(0f, 0f, transform.width.toFloat(), transform.height.toFloat())
             val viewport = RectF(0f, 0f, preview.width.toFloat(), preview.height.toFloat())
-            preview.imageMatrix = Matrix().apply {
-                setRectToRect(bounds, viewport, Matrix.ScaleToFit.CENTER)
-                postRotate(angle, viewport.centerX(), viewport.centerY())
-            }
+            val fit = Matrix().apply { setRectToRect(bounds, viewport, Matrix.ScaleToFit.CENTER) }
+            transform.matrix.postConcat(fit)
+            preview.imageMatrix = transform.matrix
         }
 
         fun syncCropOverlay() {
             val drawable = preview.drawable ?: return
             if (preview.width == 0 || preview.height == 0) return
             val restore = cropDraft
-            cropDraft = null
             overlay.setImageRect(displayedImageRect())
+            val ratio = ratioForId(pendingRatio)
+            overlay.setRatio(ratio)
             if (restore != null) {
                 overlay.setCropRectNormalized(restore)
-                cropRatioPending = false
-            } else if (cropRatioPending) {
-                overlay.setRatio(ratioForId(pendingRatio))
-                cropRatioPending = false
+            } else if (ratio == null) {
+                overlay.resetToFullCrop()
             }
         }
 
@@ -257,9 +255,7 @@ internal class JpegEditorDialog : DialogFragment(R.layout.dialog_jpeg_editor) {
 
         fun beginCropMode() {
             toolMode = ToolMode.CROP
-            cropRatioPending = true
             overlay.isVisible = true
-            ratios.check(pendingRatio)
             fitPreview()
             refreshControls()
         }
@@ -267,7 +263,6 @@ internal class JpegEditorDialog : DialogFragment(R.layout.dialog_jpeg_editor) {
         fun endCropMode() {
             toolMode = ToolMode.NONE
             cropDraft = null
-            cropRatioPending = false
             overlay.isVisible = false
             fitPreview()
             refreshControls()
@@ -305,11 +300,11 @@ internal class JpegEditorDialog : DialogFragment(R.layout.dialog_jpeg_editor) {
         reset.setOnClickListener { rerender(emptyList()) }
         crop.setOnClickListener { beginCropMode() }
         straighten.setOnClickListener { beginStraightenMode() }
+        ratios.check(pendingRatio)
         ratios.addOnButtonCheckedListener { _, checkedId, isChecked ->
             if (isChecked) {
                 pendingRatio = checkedId
-                overlay.setRatio(ratioForId(checkedId))
-                if (overlay.hasCanvas) cropRatioPending = false
+                if (toolMode == ToolMode.CROP) overlay.setRatio(ratioForId(checkedId))
             }
         }
         cropCancel.setOnClickListener { endCropMode() }
@@ -318,7 +313,10 @@ internal class JpegEditorDialog : DialogFragment(R.layout.dialog_jpeg_editor) {
             if (isFullCrop(bounds) || commit(JpegEditOperation.Crop(bounds))) endCropMode()
         }
         slider.addOnChangeListener { _, value, _ ->
-            if (toolMode == ToolMode.STRAIGHTEN) tiltPreview(value)
+            if (toolMode == ToolMode.STRAIGHTEN) {
+                pendingAngle = value
+                tiltPreview(value)
+            }
         }
         straightenCancel.setOnClickListener { endStraightenMode() }
         straightenApply.setOnClickListener {

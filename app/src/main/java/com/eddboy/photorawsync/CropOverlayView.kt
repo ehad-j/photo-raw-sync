@@ -43,7 +43,6 @@ internal class CropOverlayView @JvmOverloads constructor(
 
     /** Invoked after the crop region changes so the editor can retain the draft across recreation. */
     var onCropChanged: (() -> Unit)? = null
-    val hasCanvas: Boolean get() = !imageRect.isEmpty
 
     fun setImageRect(rect: RectF) {
         val normalized = normalizedCrop()
@@ -55,11 +54,12 @@ internal class CropOverlayView @JvmOverloads constructor(
     fun setRatio(value: Float?) {
         ratio = value
         val current = ratio ?: return
+        if (imageRect.isEmpty) return
         val width = min(imageRect.width(), imageRect.height() * current)
         val height = width / current
-        val left = (imageRect.centerX() - width / 2).coerceIn(imageRect.left, imageRect.right - width)
-        val top = (imageRect.centerY() - height / 2).coerceIn(imageRect.top, imageRect.bottom - height)
-        cropRect.set(left, top, left + width, top + height)
+        val left = imageRect.centerX() - width / 2
+        val top = imageRect.centerY() - height / 2
+        setClampedCrop(left, top, left + width, top + height)
         invalidate()
         onCropChanged?.invoke()
     }
@@ -90,7 +90,7 @@ internal class CropOverlayView @JvmOverloads constructor(
             imageRect.left + bounds.right.coerceIn(0f, 1f) * imageRect.width(),
             imageRect.top + bounds.bottom.coerceIn(0f, 1f) * imageRect.height()
         )
-        clampRect(cropRect)
+        if (cropRect.isEmpty) cropRect.set(imageRect)
         invalidate()
         onCropChanged?.invoke()
     }
@@ -134,133 +134,84 @@ internal class CropOverlayView @JvmOverloads constructor(
         if (locked == null) {
             dragFree(dx, dy)
         } else {
-            dragLocked(x, y, locked)
+            dragLocked(dx, dy, locked)
         }
     }
 
     private fun dragFree(dx: Float, dy: Float) {
-        startRect.left = when (dragHandle) {
-            HANDLE_LEFT, HANDLE_TOP_LEFT, HANDLE_BOTTOM_LEFT -> startRect.left + dx
-            else -> startRect.left
-        }
-        startRect.top = when (dragHandle) {
-            HANDLE_TOP, HANDLE_TOP_LEFT, HANDLE_TOP_RIGHT -> startRect.top + dy
-            else -> startRect.top
-        }
-        startRect.right = when (dragHandle) {
-            HANDLE_RIGHT, HANDLE_TOP_RIGHT, HANDLE_BOTTOM_RIGHT -> startRect.right + dx
-            else -> startRect.right
-        }
-        startRect.bottom = when (dragHandle) {
-            HANDLE_BOTTOM, HANDLE_BOTTOM_LEFT, HANDLE_BOTTOM_RIGHT -> startRect.bottom + dy
-            else -> startRect.bottom
-        }
-        clampRect(startRect)
-        cropRect.set(startRect)
-    }
-
-    private fun dragLocked(x: Float, y: Float, locked: Float) {
-        val minX = imageRect.width() * MIN_FRACTION
-        val minY = imageRect.height() * MIN_FRACTION
-        val minWidth = max(minX, minY * locked)
-        val maxWidth = min(imageRect.width(), imageRect.height() * locked)
-        val anchorX: Float
-        val anchorY: Float
-        val rawWidth: Float
-        val rawHeight: Float
-        when (dragHandle) {
-            HANDLE_TOP_LEFT -> {
-                anchorX = startRect.right
-                anchorY = startRect.bottom
-                rawWidth = abs(x.coerceIn(imageRect.left, imageRect.right) - anchorX)
-                rawHeight = abs(y.coerceIn(imageRect.top, imageRect.bottom) - anchorY)
-            }
-            HANDLE_TOP_RIGHT -> {
-                anchorX = startRect.left
-                anchorY = startRect.bottom
-                rawWidth = abs(x.coerceIn(imageRect.left, imageRect.right) - anchorX)
-                rawHeight = abs(y.coerceIn(imageRect.top, imageRect.bottom) - anchorY)
-            }
-            HANDLE_BOTTOM_RIGHT -> {
-                anchorX = startRect.left
-                anchorY = startRect.top
-                rawWidth = abs(x.coerceIn(imageRect.left, imageRect.right) - anchorX)
-                rawHeight = abs(y.coerceIn(imageRect.top, imageRect.bottom) - anchorY)
-            }
-            HANDLE_BOTTOM_LEFT -> {
-                anchorX = startRect.right
-                anchorY = startRect.top
-                rawWidth = abs(x.coerceIn(imageRect.left, imageRect.right) - anchorX)
-                rawHeight = abs(y.coerceIn(imageRect.top, imageRect.bottom) - anchorY)
-            }
-            HANDLE_LEFT -> {
-                anchorX = startRect.right
-                anchorY = startRect.centerY()
-                rawWidth = abs(x.coerceIn(imageRect.left, imageRect.right) - anchorX)
-                rawHeight = rawWidth / locked
-            }
-            HANDLE_RIGHT -> {
-                anchorX = startRect.left
-                anchorY = startRect.centerY()
-                rawWidth = abs(x.coerceIn(imageRect.left, imageRect.right) - anchorX)
-                rawHeight = rawWidth / locked
-            }
-            HANDLE_TOP -> {
-                anchorX = startRect.centerX()
-                anchorY = startRect.bottom
-                rawHeight = abs(y.coerceIn(imageRect.top, imageRect.bottom) - anchorY)
-                rawWidth = rawHeight * locked
-            }
-            else -> {
-                anchorX = startRect.centerX()
-                anchorY = startRect.top
-                rawHeight = abs(y.coerceIn(imageRect.top, imageRect.bottom) - anchorY)
-                rawWidth = rawHeight * locked
-            }
-        }
-        val width = min(rawWidth, maxWidth)
-        val height = width / locked
-        if (width < minWidth || height < minY) {
-            cropRect.set(startRect)
-            return
-        }
-        val left: Float
-        val right: Float
-        val top: Float
-        val bottom: Float
-        when (dragHandle) {
-            HANDLE_TOP, HANDLE_BOTTOM -> {
-                val centerX = startRect.centerX().coerceIn(imageRect.left + width / 2, imageRect.right - width / 2)
-                left = centerX - width / 2
-                right = centerX + width / 2
-                top = if (dragHandle == HANDLE_TOP) anchorY - height else anchorY
-                bottom = top + height
-            }
-            HANDLE_LEFT, HANDLE_RIGHT -> {
-                val centerY = startRect.centerY().coerceIn(imageRect.top + height / 2, imageRect.bottom - height / 2)
-                top = centerY - height / 2
-                bottom = centerY + height / 2
-                left = if (x >= anchorX) anchorX else anchorX - width
-                right = left + width
-            }
-            else -> {
-                left = if (x >= anchorX) anchorX else anchorX - width
-                right = left + width
-                top = if (y >= anchorY) anchorY else anchorY - height
-                bottom = top + height
-            }
-        }
+        val minWidth = min(startRect.width(), imageRect.width() * MIN_FRACTION)
+        val minHeight = min(startRect.height(), imageRect.height() * MIN_FRACTION)
+        val left = if (movesLeft) {
+            (startRect.left + dx).coerceIn(imageRect.left, max(imageRect.left, startRect.right - minWidth))
+        } else startRect.left
+        val top = if (movesTop) {
+            (startRect.top + dy).coerceIn(imageRect.top, max(imageRect.top, startRect.bottom - minHeight))
+        } else startRect.top
+        val right = if (movesRight) {
+            (startRect.right + dx).coerceIn(min(imageRect.right, startRect.left + minWidth), imageRect.right)
+        } else startRect.right
+        val bottom = if (movesBottom) {
+            (startRect.bottom + dy).coerceIn(min(imageRect.bottom, startRect.top + minHeight), imageRect.bottom)
+        } else startRect.bottom
         cropRect.set(left, top, right, bottom)
     }
 
-    private fun clampRect(rect: RectF) {
-        val minWidth = imageRect.width() * MIN_FRACTION
-        val minHeight = imageRect.height() * MIN_FRACTION
-        rect.left = rect.left.coerceIn(imageRect.left, imageRect.right - minWidth)
-        rect.top = rect.top.coerceIn(imageRect.top, imageRect.bottom - minHeight)
-        rect.right = rect.right.coerceIn(imageRect.left + minWidth, imageRect.right)
-        rect.bottom = rect.bottom.coerceIn(imageRect.top + minHeight, imageRect.bottom)
+    private fun dragLocked(dx: Float, dy: Float, locked: Float) {
+        val centerX = startRect.centerX()
+        val centerY = startRect.centerY()
+        val maxWidth = when {
+            movesLeft -> startRect.right - imageRect.left
+            movesRight -> imageRect.right - startRect.left
+            else -> 2 * min(centerX - imageRect.left, imageRect.right - centerX)
+        }
+        val maxHeight = when {
+            movesTop -> startRect.bottom - imageRect.top
+            movesBottom -> imageRect.bottom - startRect.top
+            else -> 2 * min(centerY - imageRect.top, imageRect.bottom - centerY)
+        }
+        val widthLimit = min(maxWidth, maxHeight * locked)
+        if (widthLimit <= 0f) return
+        val minWidth = min(widthLimit, max(imageRect.width(), imageRect.height() * locked) * MIN_FRACTION)
+        val desiredWidth = startRect.width() + if (movesLeft) -dx else dx
+        val desiredHeight = startRect.height() + if (movesTop) -dy else dy
+        val projectedWidth = when (dragHandle) {
+            HANDLE_LEFT, HANDLE_RIGHT -> desiredWidth
+            HANDLE_TOP, HANDLE_BOTTOM -> desiredHeight * locked
+            // Project the dragged corner onto the direction defined by the aspect ratio.
+            else -> (desiredWidth + desiredHeight / locked) / (1 + 1 / (locked * locked))
+        }
+        val width = projectedWidth.coerceIn(minWidth, widthLimit)
+        val height = width / locked
+        val left = when {
+            movesLeft -> startRect.right - width
+            movesRight -> startRect.left
+            else -> centerX - width / 2
+        }
+        val top = when {
+            movesTop -> startRect.bottom - height
+            movesBottom -> startRect.top
+            else -> centerY - height / 2
+        }
+        setClampedCrop(left, top, left + width, top + height)
     }
+
+    private fun setClampedCrop(left: Float, top: Float, right: Float, bottom: Float) {
+        cropRect.set(
+            left.coerceIn(imageRect.left, imageRect.right),
+            top.coerceIn(imageRect.top, imageRect.bottom),
+            right.coerceIn(imageRect.left, imageRect.right),
+            bottom.coerceIn(imageRect.top, imageRect.bottom)
+        )
+    }
+
+    private val movesLeft: Boolean get() = dragHandle == HANDLE_LEFT ||
+        dragHandle == HANDLE_TOP_LEFT || dragHandle == HANDLE_BOTTOM_LEFT
+    private val movesRight: Boolean get() = dragHandle == HANDLE_RIGHT ||
+        dragHandle == HANDLE_TOP_RIGHT || dragHandle == HANDLE_BOTTOM_RIGHT
+    private val movesTop: Boolean get() = dragHandle == HANDLE_TOP ||
+        dragHandle == HANDLE_TOP_LEFT || dragHandle == HANDLE_TOP_RIGHT
+    private val movesBottom: Boolean get() = dragHandle == HANDLE_BOTTOM ||
+        dragHandle == HANDLE_BOTTOM_LEFT || dragHandle == HANDLE_BOTTOM_RIGHT
 
     private fun handleAt(x: Float, y: Float): Int {
         val reach = dp(20f)

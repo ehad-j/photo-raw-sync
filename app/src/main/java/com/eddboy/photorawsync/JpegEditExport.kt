@@ -26,6 +26,7 @@ internal data class JpegEditPreview(val bitmap: Bitmap, val digest: String)
 
 internal fun ImageDecoder.configureJpegEditorDecode(info: ImageDecoder.ImageInfo) {
     if (info.mimeType != "image/jpeg") throw IOException("Expected a JPEG")
+    allocator = ImageDecoder.ALLOCATOR_SOFTWARE
     setTargetColorSpace(ColorSpace.get(ColorSpace.Named.SRGB))
 }
 
@@ -130,7 +131,6 @@ internal class JpegEditExport(private val context: Context) {
         try {
             val source = ImageDecoder.decodeBitmap(ImageDecoder.createSource(original)) { decoder, info, _ ->
                 decoder.configureJpegEditorDecode(info)
-                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
                 // Allow for a full-size source and a second buffer during orientation or rotation.
                 val pixels = info.size.width.toLong() * info.size.height
                 if (pixels > pixelBudget) throw JpegExportTooLarge()

@@ -78,22 +78,29 @@ private inline fun createTransformed(source: Bitmap, maxPixels: Long, matrix: ()
 
 private fun straighten(source: Bitmap, angleDegrees: Float, maxPixels: Long): Bitmap {
     if (angleDegrees == 0f) return source
-    val radians = Math.toRadians(angleDegrees.toDouble())
-    val cosine = abs(cos(radians)).toFloat()
-    val sine = abs(sin(radians)).toFloat()
-    val canvasWidth = ceil(source.width * cosine + source.height * sine).toInt()
-    val canvasHeight = ceil(source.width * sine + source.height * cosine).toInt()
-    guardPixels(canvasWidth.toLong() * canvasHeight, maxPixels)
-    val result = Bitmap.createBitmap(canvasWidth, canvasHeight, source.config ?: Bitmap.Config.ARGB_8888)
-    val matrix = Matrix().apply {
-        postTranslate((canvasWidth - source.width) / 2f, (canvasHeight - source.height) / 2f)
-        postRotate(angleDegrees, source.width / 2f, source.height / 2f)
-    }
+    val transform = jpegStraightenTransform(source.width, source.height, angleDegrees)
+    guardPixels(transform.width.toLong() * transform.height, maxPixels)
+    val result = Bitmap.createBitmap(transform.width, transform.height, Bitmap.Config.ARGB_8888)
     Canvas(result).apply {
         drawColor(STRAIGHTEN_FILL)
-        drawBitmap(source, matrix, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+        drawBitmap(source, transform.matrix, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
     }
     return result
+}
+
+internal data class JpegStraightenTransform(val width: Int, val height: Int, val matrix: Matrix)
+
+internal fun jpegStraightenTransform(width: Int, height: Int, degrees: Float): JpegStraightenTransform {
+    val radians = Math.toRadians(degrees.toDouble())
+    val cosine = abs(cos(radians))
+    val sine = abs(sin(radians))
+    val canvasWidth = ceil(width * cosine + height * sine).toInt()
+    val canvasHeight = ceil(width * sine + height * cosine).toInt()
+    val matrix = Matrix().apply {
+        setRotate(degrees, width / 2f, height / 2f)
+        postTranslate((canvasWidth - width) / 2f, (canvasHeight - height) / 2f)
+    }
+    return JpegStraightenTransform(canvasWidth, canvasHeight, matrix)
 }
 
 private fun guardPixels(pixels: Long, maxPixels: Long) {
