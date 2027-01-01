@@ -5,6 +5,12 @@
     <string name="jpeg_editor_crop">Crop</string>
     <string name="jpeg_editor_flip">Flip</string>
     <string name="jpeg_editor_straighten">Straighten</string>
+    <string name="jpeg_editor_light">Light</string>
+    <string name="jpeg_editor_exposure">Exposure</string>
+    <string name="jpeg_editor_contrast">Contrast</string>
+    <string name="jpeg_editor_highlights">Highlights</string>
+    <string name="jpeg_editor_shadows">Shadows</string>
+    <string name="jpeg_editor_light_done">Done</string>
     <string name="jpeg_editor_undo">Undo</string>
     <string name="jpeg_editor_reset">Reset</string>
     <string name="jpeg_editor_apply">Apply</string>

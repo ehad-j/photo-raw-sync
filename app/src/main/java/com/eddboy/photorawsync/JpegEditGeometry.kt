@@ -23,6 +23,20 @@ internal sealed interface JpegEditOperation {
 
     /** Degrees around the canvas center; the canvas grows and new corners are filled [STRAIGHTEN_FILL]. */
     data class Straighten(val angleDegrees: Float) : JpegEditOperation
+
+    /**
+     * Per-gesture tone deltas in exposure stops, contrast, highlights, and shadows. One slider
+     * gesture commits one operation, so the committed per-channel sum matches the slider total.
+     */
+    data class Light(
+        val deltaExposure: Float,
+        val deltaContrast: Float,
+        val deltaHighlights: Float,
+        val deltaShadows: Float
+    ) : JpegEditOperation {
+        val isNeutral: Boolean
+            get() = deltaExposure == 0f && deltaContrast == 0f && deltaHighlights == 0f && deltaShadows == 0f
+    }
 }
 
 internal const val STRAIGHTEN_FILL = Color.WHITE
@@ -68,6 +82,7 @@ internal fun applyJpegOperation(source: Bitmap, operation: JpegEditOperation, ma
             Bitmap.createBitmap(source, left, top, cropWidth, cropHeight)
         }
         is JpegEditOperation.Straighten -> straighten(source, operation.angleDegrees, maxPixels)
+        is JpegEditOperation.Light -> light(source, operation, maxPixels)
     }
 }
 
@@ -86,6 +101,71 @@ private fun straighten(source: Bitmap, angleDegrees: Float, maxPixels: Long): Bi
         drawBitmap(source, transform.matrix, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
     }
     return result
+}
+
+/**
+ * Applies the light adjustments through a per-channel transfer table. Exposure scales linear light
+ * by 2^stops before encoding; shadows, highlights, and contrast shape the gamma-encoded values.
+ * The result is a new bitmap so the session source stays intact for Reset and draft replay.
+ */
+private fun light(source: Bitmap, operation: JpegEditOperation.Light, maxPixels: Long): Bitmap {
+    if (operation.isNeutral) return source
+    guardPixels(source.width.toLong() * source.height, maxPixels)
+    val lut = jpegLightLut(operation)
+    val pixels = IntArray(source.width * source.height)
+    source.getPixels(pixels, 0, source.width, 0, 0, source.width, source.height)
+    for (index in pixels.indices) {
+        val pixel = pixels[index]
+        pixels[index] = (pixel and ALPHA_MASK) or
+            (lut[Color.red(pixel)] shl 16) or
+            (lut[Color.green(pixel)] shl 8) or
+            lut[Color.blue(pixel)]
+    }
+    val result = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
+    result.setPixels(pixels, 0, source.width, 0, 0, source.width, source.height)
+    return result
+}
+
+/** Composes the light adjustments into one 256-entry table mapping each 8-bit channel value. */
+internal fun jpegLightLut(operation: JpegEditOperation.Light): IntArray = IntArray(256) { index ->
+    val encodedInput = index / 255f
+    var value = encodedInput
+    if (operation.deltaExposure != 0f) {
+        val scaled = srgbToLinear(encodedInput) * Math.pow(2.0, operation.deltaExposure.toDouble())
+        value = linearToSrgb(scaled.toFloat())
+    }
+    value += operation.deltaShadows * shadowWeight(value) * LIGHT_RANGE_SCALE
+    value += operation.deltaHighlights * highlightWeight(value) * LIGHT_RANGE_SCALE
+    value += operation.deltaContrast * (smoothstep(value) - value)
+    (value.coerceIn(0f, 1f) * 255f + 0.5f).toInt()
+}
+
+private fun shadowWeight(value: Float): Float = (1f - 2f * value).coerceAtLeast(0f).let { it * it }
+
+private fun highlightWeight(value: Float): Float = (2f * value - 1f).coerceAtLeast(0f).let { it * it }
+
+private fun smoothstep(value: Float): Float = value * value * (3f - 2f * value)
+
+private fun srgbToLinear(value: Float): Float =
+    if (value <= 0.04045f) value / 12.92f else Math.pow(((value + 0.055f) / 1.055f).toDouble(), 2.4).toFloat()
+
+private fun linearToSrgb(value: Float): Float {
+    if (value <= 0.0031308f) return 12.92f * value
+    return (1.055f * Math.pow(value.coerceAtLeast(0f).toDouble(), 1 / 2.4).toFloat() - 0.055f).coerceAtLeast(0f)
+}
+
+/** Per-channel sums of the committed light deltas; the editor seeds slider positions from these. */
+internal fun jpegLightTotals(operations: List<JpegEditOperation>): FloatArray {
+    val totals = FloatArray(4)
+    for (operation in operations) {
+        if (operation is JpegEditOperation.Light) {
+            totals[0] += operation.deltaExposure
+            totals[1] += operation.deltaContrast
+            totals[2] += operation.deltaHighlights
+            totals[3] += operation.deltaShadows
+        }
+    }
+    return totals
 }
 
 internal data class JpegStraightenTransform(val width: Int, val height: Int, val matrix: Matrix)
@@ -113,6 +193,8 @@ internal fun JpegEditOperation.encode(): String = when (this) {
     is JpegEditOperation.Crop ->
         "c:" + listOf(bounds.left, bounds.top, bounds.right, bounds.bottom).joinToString(",") { it.toString() }
     is JpegEditOperation.Straighten -> "s:" + angleDegrees.toString()
+    is JpegEditOperation.Light ->
+        "l:" + listOf(deltaExposure, deltaContrast, deltaHighlights, deltaShadows).joinToString(",")
 }
 
 internal fun decodeJpegOperation(value: String): JpegEditOperation? = when {
@@ -123,7 +205,15 @@ internal fun decodeJpegOperation(value: String): JpegEditOperation? = when {
         .takeIf { it.size == 4 && it.none { bound -> bound == null } }
         ?.let { JpegEditOperation.Crop(RectF(it[0]!!, it[1]!!, it[2]!!, it[3]!!)) }
     value.startsWith("s:") -> value.removePrefix("s:").toFloatOrNull()?.let(JpegEditOperation::Straighten)
+    value.startsWith("l:") -> value.removePrefix("l:")
+        .split(",").map { it.toFloatOrNull() }
+        .takeIf { it.size == 4 && it.none { delta -> delta == null } }
+        ?.let { JpegEditOperation.Light(it[0]!!, it[1]!!, it[2]!!, it[3]!!) }
     else -> null
 }
 
 private const val MIB = 1024L * 1024
+private const val ALPHA_MASK = 0xFF000000.toInt()
+
+/** Largest lift or press a full-range shadows/highlights adjustment applies at its tonal extreme. */
+private const val LIGHT_RANGE_SCALE = 0.5f

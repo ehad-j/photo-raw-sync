@@ -8,6 +8,7 @@ import android.graphics.Matrix
 import android.graphics.RectF
 import android.net.Uri
 import android.os.Bundle
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.widget.ImageView
@@ -35,16 +36,19 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.slider.Slider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.IOException
+import kotlin.math.abs
 
 internal val MediaDocument.canEditJpeg: Boolean
     get() = !isVideo && !isRaw && (isJpeg || mime.equals("image/jpeg", ignoreCase = true))
 
 internal class JpegEditorDialog : DialogFragment(R.layout.dialog_jpeg_editor) {
-    private enum class ToolMode { NONE, CROP, STRAIGHTEN }
+    private enum class ToolMode { NONE, CROP, STRAIGHTEN, LIGHT }
 
     private val operations = mutableListOf<JpegEditOperation>()
     private val saveSession by lazy { ViewModelProvider(this)[JpegSaveSession::class.java] }
@@ -58,6 +62,9 @@ internal class JpegEditorDialog : DialogFragment(R.layout.dialog_jpeg_editor) {
     private var pendingRatio = R.id.jpeg_editor_ratio_original
     private var pendingAngle = 0f
     private var exitToolMode: (() -> Unit)? = null
+    private val previewSync = Any()
+    private var lightPreviewJob: Job? = null
+    private var lightPreviewVersion = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -121,12 +128,34 @@ internal class JpegEditorDialog : DialogFragment(R.layout.dialog_jpeg_editor) {
         val slider = view.findViewById<Slider>(R.id.jpeg_editor_straighten_slider)
         val straightenCancel = view.findViewById<View>(R.id.jpeg_editor_straighten_cancel)
         val straightenApply = view.findViewById<View>(R.id.jpeg_editor_straighten_apply)
+        val light = view.findViewById<View>(R.id.jpeg_editor_light)
+        val lightControls = view.findViewById<LinearLayout>(R.id.jpeg_editor_light_controls)
+        val lightDone = view.findViewById<View>(R.id.jpeg_editor_light_done)
+        val lightSliders = listOf(
+            view.findViewById<Slider>(R.id.jpeg_editor_light_exposure_slider),
+            view.findViewById<Slider>(R.id.jpeg_editor_light_contrast_slider),
+            view.findViewById<Slider>(R.id.jpeg_editor_light_highlights_slider),
+            view.findViewById<Slider>(R.id.jpeg_editor_light_shadows_slider)
+        )
         val status = view.findViewById<TextView>(R.id.jpeg_editor_save_status)
         val context = requireContext().applicationContext
         slider.valueFrom = STRAIGHTEN_RANGE_MIN
         slider.valueTo = STRAIGHTEN_RANGE_MAX
         slider.stepSize = STRAIGHTEN_STEP
+        lightSliders[0].valueFrom = -LIGHT_EXPOSURE_RANGE
+        lightSliders[0].valueTo = LIGHT_EXPOSURE_RANGE
+        for (index in 1 until lightSliders.size) {
+            lightSliders[index].valueFrom = -LIGHT_SLIDER_RANGE
+            lightSliders[index].valueTo = LIGHT_SLIDER_RANGE
+        }
+        lightSliders.forEach { it.stepSize = LIGHT_SLIDER_STEP }
         var previewReady = false
+
+        fun cancelLightPreview() {
+            lightPreviewJob?.cancel()
+            lightPreviewVersion++
+            lightPreviewJob = null
+        }
 
         fun refreshControls() {
             val state = saveSession.state.value
@@ -136,6 +165,7 @@ internal class JpegEditorDialog : DialogFragment(R.layout.dialog_jpeg_editor) {
             crop.isEnabled = idle
             flip.isEnabled = idle
             straighten.isEnabled = idle
+            light.isEnabled = idle
             undo.isEnabled = idle && operations.isNotEmpty()
             reset.isEnabled = idle && operations.isNotEmpty()
             copy.isEnabled = idle
@@ -144,6 +174,7 @@ internal class JpegEditorDialog : DialogFragment(R.layout.dialog_jpeg_editor) {
             normalControls.isVisible = toolMode == ToolMode.NONE
             cropControls.isVisible = toolMode == ToolMode.CROP
             straightenControls.isVisible = toolMode == ToolMode.STRAIGHTEN
+            lightControls.isVisible = toolMode == ToolMode.LIGHT
             val message = when (state) {
                 is JpegSaveState.Saving -> if (state.overwrite) R.string.jpeg_editor_saving else R.string.jpeg_editor_saving_copy
                 is JpegSaveState.Failed -> state.message
@@ -209,12 +240,13 @@ internal class JpegEditorDialog : DialogFragment(R.layout.dialog_jpeg_editor) {
             when (toolMode) {
                 ToolMode.CROP -> syncCropOverlay()
                 ToolMode.STRAIGHTEN -> tiltPreview(slider.value)
-                ToolMode.NONE -> Unit
+                ToolMode.LIGHT, ToolMode.NONE -> Unit
             }
         }
 
         fun commit(operation: JpegEditOperation): Boolean {
             val source = previewSource ?: return false
+            cancelLightPreview()
             val rendered = try {
                 renderJpegEdit(source, operations + operation, jpegEditPixelBudget(context))
             } catch (_: JpegExportTooLarge) {
@@ -237,6 +269,7 @@ internal class JpegEditorDialog : DialogFragment(R.layout.dialog_jpeg_editor) {
 
         fun rerender(updated: List<JpegEditOperation>) {
             val source = previewSource ?: return
+            cancelLightPreview()
             val rendered = try {
                 renderJpegEdit(source, updated, jpegEditPixelBudget(context))
             } catch (_: JpegExportTooLarge) {
@@ -282,10 +315,81 @@ internal class JpegEditorDialog : DialogFragment(R.layout.dialog_jpeg_editor) {
             refreshControls()
         }
 
+        val lightGestureStart = floatArrayOf(0f, 0f, 0f, 0f)
+
+        fun beginLightMode() {
+            toolMode = ToolMode.LIGHT
+            val totals = jpegLightTotals(operations)
+            lightSliders.forEachIndexed { channel, lightSlider ->
+                lightSlider.value = totals[channel]
+                lightGestureStart[channel] = lightSlider.value
+            }
+            refreshControls()
+        }
+
+        fun endLightMode() {
+            cancelLightPreview()
+            toolMode = ToolMode.NONE
+            refreshControls()
+        }
+
+        /** Renders the committed operations plus the in-flight slider delta, dropping stale results. */
+        fun requestLightPreview(channel: Int) {
+            if (toolMode != ToolMode.LIGHT) return
+            val source = previewSource ?: return
+            val delta = lightSliders[channel].value - lightGestureStart[channel]
+            if (abs(delta) < LIGHT_COMMIT_EPSILON) return
+            val deltas = floatArrayOf(0f, 0f, 0f, 0f)
+            deltas[channel] = delta
+            val draft = operations.toList() + JpegEditOperation.Light(deltas[0], deltas[1], deltas[2], deltas[3])
+            val version = ++lightPreviewVersion
+            lightPreviewJob = viewLifecycleOwner.lifecycleScope.launch {
+                val rendered = withContext(Dispatchers.Default) {
+                    synchronized(previewSync) {
+                        if (previewSource !== source) return@withContext null
+                        try {
+                            renderJpegEdit(source, draft, jpegEditPixelBudget(context))
+                        } catch (_: JpegExportTooLarge) {
+                            null
+                        } catch (_: OutOfMemoryError) {
+                            null
+                        }
+                    }
+                } ?: return@launch
+                if (version != lightPreviewVersion || previewSource !== source) {
+                    rendered.recycle()
+                    return@launch
+                }
+                if (previewShown !== previewSource) previewShown?.recycle()
+                previewShown = rendered
+                preview.setImageBitmap(rendered)
+                fitPreview()
+            }
+        }
+
+        /** Commits one slider gesture as a single undo entry; repeated drags accumulate deltas. */
+        fun commitLightGesture(channel: Int) {
+            val lightSlider = lightSliders[channel]
+            val delta = lightSlider.value - lightGestureStart[channel]
+            if (abs(delta) < LIGHT_COMMIT_EPSILON) {
+                lightGestureStart[channel] = lightSlider.value
+                return
+            }
+            val deltas = floatArrayOf(0f, 0f, 0f, 0f)
+            deltas[channel] = delta
+            if (commit(JpegEditOperation.Light(deltas[0], deltas[1], deltas[2], deltas[3]))) {
+                lightGestureStart[channel] = lightSlider.value
+            } else {
+                lightSlider.value = lightGestureStart[channel]
+                rerender(operations.toList())
+            }
+        }
+
         exitToolMode = {
             when (toolMode) {
                 ToolMode.CROP -> endCropMode()
                 ToolMode.STRAIGHTEN -> endStraightenMode()
+                ToolMode.LIGHT -> endLightMode()
                 ToolMode.NONE -> Unit
             }
         }
@@ -300,6 +404,8 @@ internal class JpegEditorDialog : DialogFragment(R.layout.dialog_jpeg_editor) {
         reset.setOnClickListener { rerender(emptyList()) }
         crop.setOnClickListener { beginCropMode() }
         straighten.setOnClickListener { beginStraightenMode() }
+        light.setOnClickListener { beginLightMode() }
+        lightDone.setOnClickListener { endLightMode() }
         ratios.check(pendingRatio)
         ratios.addOnButtonCheckedListener { _, checkedId, isChecked ->
             if (isChecked) {
@@ -327,6 +433,18 @@ internal class JpegEditorDialog : DialogFragment(R.layout.dialog_jpeg_editor) {
                 endStraightenMode()
             } else {
                 fitPreview()
+            }
+        }
+        lightSliders.forEachIndexed { channel, lightSlider ->
+            lightSlider.setOnTouchListener { _, event ->
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> lightGestureStart[channel] = lightSlider.value
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> commitLightGesture(channel)
+                }
+                false
+            }
+            lightSlider.addOnChangeListener { _, _, fromUser ->
+                if (fromUser) requestLightPreview(channel)
             }
         }
         copy.setOnClickListener {
@@ -371,6 +489,7 @@ internal class JpegEditorDialog : DialogFragment(R.layout.dialog_jpeg_editor) {
                 when (toolMode) {
                     ToolMode.CROP -> beginCropMode()
                     ToolMode.STRAIGHTEN -> beginStraightenMode()
+                    ToolMode.LIGHT -> beginLightMode()
                     ToolMode.NONE -> Unit
                 }
             }
@@ -426,9 +545,15 @@ internal class JpegEditorDialog : DialogFragment(R.layout.dialog_jpeg_editor) {
 
     override fun onDestroyView() {
         exitToolMode = null
+        lightPreviewJob?.cancel()
+        lightPreviewVersion++
+        lightPreviewJob = null
         discardDialog?.dismiss()
-        previewShown?.recycle()
-        if (previewSource !== previewShown) previewSource?.recycle()
+        // A light preview may still be rendering the source on a worker; wait for it before recycling.
+        synchronized(previewSync) {
+            previewShown?.recycle()
+            if (previewSource !== previewShown) previewSource?.recycle()
+        }
         previewSource = null
         previewShown = null
         super.onDestroyView()
@@ -449,6 +574,10 @@ internal class JpegEditorDialog : DialogFragment(R.layout.dialog_jpeg_editor) {
         const val STRAIGHTEN_RANGE_MIN = -45f
         const val STRAIGHTEN_RANGE_MAX = 45f
         const val STRAIGHTEN_STEP = 0.5f
+        const val LIGHT_EXPOSURE_RANGE = 2f
+        const val LIGHT_SLIDER_RANGE = 1f
+        const val LIGHT_SLIDER_STEP = 0.01f
+        private const val LIGHT_COMMIT_EPSILON = 0.005f
         private const val FULL_CROP_EPSILON = 0.002f
 
         fun create(folder: Uri, media: MediaDocument) = JpegEditorDialog().apply {

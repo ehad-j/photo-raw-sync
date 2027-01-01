@@ -10,6 +10,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
+import android.graphics.drawable.BitmapDrawable
 import android.os.CancellationSignal
 import android.os.Looper
 import android.os.ParcelFileDescriptor
@@ -21,6 +22,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.widget.ImageView
 import androidx.appcompat.app.AlertDialog
+import androidx.core.view.isVisible
 import androidx.exifinterface.media.ExifInterface
 import androidx.fragment.app.FragmentActivity
 import com.google.android.material.button.MaterialButton
@@ -1109,6 +1111,209 @@ class MediaImporterTest {
         }
     }
 
+    @Test
+    fun lightLutShapesEachTonalRange() {
+        val neutral = jpegLightLut(JpegEditOperation.Light(0f, 0f, 0f, 0f))
+        assertTrue(neutral.indices.all { neutral[it] == it })
+
+        val exposure = jpegLightLut(JpegEditOperation.Light(1f, 0f, 0f, 0f))
+        assertEquals(0, exposure[0])
+        assertTrue(exposure[64] > 64)
+        assertTrue(exposure[128] > 128)
+        assertEquals(255, exposure[255])
+        val twoStops = jpegLightLut(JpegEditOperation.Light(2f, 0f, 0f, 0f))
+        assertTrue(twoStops[64] > exposure[64])
+
+        val shadows = jpegLightLut(JpegEditOperation.Light(0f, 0f, 0f, 1f))
+        assertTrue(shadows[32] > 32)
+        assertEquals(128, shadows[128])
+        assertEquals(224, shadows[224])
+        val pressed = jpegLightLut(JpegEditOperation.Light(0f, 0f, 0f, -1f))
+        assertTrue(pressed[32] < 32)
+
+        val highlights = jpegLightLut(JpegEditOperation.Light(0f, 0f, 1f, 0f))
+        assertTrue(highlights[192] > 192)
+        assertEquals(32, highlights[32])
+        assertEquals(128, highlights[128])
+        assertEquals(255, highlights[255])
+
+        val contrast = jpegLightLut(JpegEditOperation.Light(0f, 1f, 0f, 0f))
+        assertTrue(contrast[64] < 64)
+        assertTrue(contrast[192] > 192)
+        assertEquals(128, contrast[128])
+        val softened = jpegLightLut(JpegEditOperation.Light(0f, -1f, 0f, 0f))
+        assertTrue(softened[64] > 64)
+        assertTrue(softened[192] < 192)
+    }
+
+    @Test
+    fun lightOperationSurvivesDraftEncodingAndSumsPerChannel() {
+        val gesture = JpegEditOperation.Light(0.5f, -0.25f, 0.75f, -1f)
+        assertEquals(gesture, decodeJpegOperation(gesture.encode()))
+        assertTrue(JpegEditOperation.Light(0f, 0f, 0f, 0f).isNeutral)
+        assertFalse(gesture.isNeutral)
+        val totals = jpegLightTotals(
+            listOf(
+                JpegEditOperation.Light(0.5f, 0f, 0f, 0f),
+                JpegEditOperation.RotateQuarter,
+                JpegEditOperation.Light(-0.2f, 0.1f, 0f, 0f)
+            )
+        )
+        assertEquals(0.3f, totals[0], 0.0001f)
+        assertEquals(0.1f, totals[1], 0.0001f)
+        assertEquals(0f, totals[2], 0.0001f)
+        assertEquals(0f, totals[3], 0.0001f)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun lightAdjustmentsExportThroughSaveCopyAndReplace() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val phone = files.newFolder("jpeg-light-export")
+        writeGrayJpeg(phone.resolve("gray.jpg"), 128)
+        writeGrayJpeg(phone.resolve("dark.jpg"), 40)
+        registerTestDocuments(context)
+        val folder = DocumentsContract.buildTreeDocumentUri(AUTHORITY, phone.name)
+        val listed = GalleryImages(context).list(folder)
+        val gray = listed.single { it.primary.name == "gray.jpg" }.primary
+        val dark = listed.single { it.primary.name == "dark.jpg" }.primary
+        val export = JpegEditExport(context)
+
+        val copyName = export.saveCopy(folder, gray.uri, listOf(JpegEditOperation.Light(1f, 0f, 0f, 0f)))
+        val copy = requireNotNull(BitmapFactory.decodeFile(phone.resolve(copyName).absolutePath))
+        assertEquals(64, copy.width)
+        assertEquals(32, copy.height)
+        val lifted = Color.red(copy.getPixel(32, 16))
+        copy.recycle()
+        assertTrue("Exposure export stayed at $lifted", lifted in 150..200)
+
+        val digest = fingerprintMedia(context.contentResolver, dark)
+        val replaced = export.replace(
+            folder,
+            JpegEditTarget(dark.uri, dark.name, dark.galleryFolder),
+            listOf(JpegEditOperation.Light(0f, 0f, 0f, 1f)),
+            digest
+        )
+        assertEquals("dark.jpg", replaced.name)
+        val output = requireNotNull(BitmapFactory.decodeFile(phone.resolve(replaced.name).absolutePath))
+        val shadowed = Color.red(output.getPixel(32, 16))
+        output.recycle()
+        assertTrue("Shadows export stayed at $shadowed", shadowed in 70..130)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun lightSliderGestureCommitsOneEditAndUndoRevertsIt() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val phone = files.newFolder("jpeg-light")
+        writeGrayJpeg(phone.resolve("frame.jpg"), 128)
+        registerTestDocuments(context)
+        val folder = DocumentsContract.buildTreeDocumentUri(AUTHORITY, phone.name)
+        val file = GalleryImages(context).list(folder).single().primary
+        val controller = Robolectric.buildActivity(FragmentActivity::class.java).setup()
+        val manager = controller.get().supportFragmentManager
+        suspend fun await(condition: () -> Boolean) = withTimeout(5.seconds) {
+            while (!condition()) {
+                shadowOf(Looper.getMainLooper()).idle()
+                delay(10.milliseconds)
+            }
+        }
+        try {
+            val editor = JpegEditorDialog.create(folder, file)
+            editor.showNow(manager, JpegEditorDialog.TAG)
+            val view = editor.requireView()
+            val preview = view.requireViewById<ImageView>(R.id.jpeg_editor_preview)
+            await { view.requireViewById<View>(R.id.jpeg_editor_light).isEnabled }
+            val baseline = Color.red(previewPixel(preview, 32, 16))
+
+            view.requireViewById<View>(R.id.jpeg_editor_light).performClick()
+            assertTrue(view.requireViewById<View>(R.id.jpeg_editor_light_controls).isVisible)
+            val exposure = view.requireViewById<Slider>(R.id.jpeg_editor_light_exposure_slider)
+            exposure.layout(0, 0, 400, 60)
+            touch(exposure, MotionEvent.ACTION_DOWN, 200f, 30f)
+            exposure.value = 1f
+            touch(exposure, MotionEvent.ACTION_UP, 200f, 30f)
+            assertTrue(
+                "The exposure gesture did not brighten the preview",
+                Color.red(previewPixel(preview, 32, 16)) > baseline + 30
+            )
+
+            view.requireViewById<View>(R.id.jpeg_editor_light_done).performClick()
+            assertFalse(view.requireViewById<View>(R.id.jpeg_editor_light_controls).isVisible)
+            val undo = view.requireViewById<View>(R.id.jpeg_editor_undo)
+            val save = view.requireViewById<View>(R.id.jpeg_editor_save)
+            assertTrue(undo.isEnabled)
+            assertTrue(save.isEnabled)
+            undo.performClick()
+            assertEquals(
+                baseline.toFloat(),
+                Color.red(previewPixel(preview, 32, 16)).toFloat(),
+                0f
+            )
+            assertFalse(undo.isEnabled)
+            assertFalse(save.isEnabled)
+
+            view.requireViewById<View>(R.id.jpeg_editor_light).performClick()
+            assertEquals(0f, exposure.value, 0.001f)
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun lightCommittedGesturesRestoreSlidersAfterRecreation() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val phone = files.newFolder("jpeg-light-draft")
+        writeGrayJpeg(phone.resolve("frame.jpg"), 128)
+        registerTestDocuments(context)
+        val folder = DocumentsContract.buildTreeDocumentUri(AUTHORITY, phone.name)
+        val file = GalleryImages(context).list(folder).single().primary
+        val controller = Robolectric.buildActivity(FragmentActivity::class.java).setup()
+        val manager = controller.get().supportFragmentManager
+        suspend fun await(condition: () -> Boolean) = withTimeout(5.seconds) {
+            while (!condition()) {
+                shadowOf(Looper.getMainLooper()).idle()
+                delay(10.milliseconds)
+            }
+        }
+        try {
+            val editor = JpegEditorDialog.create(folder, file)
+            editor.showNow(manager, JpegEditorDialog.TAG)
+            val view = editor.requireView()
+            await { view.requireViewById<View>(R.id.jpeg_editor_light).isEnabled }
+            view.requireViewById<View>(R.id.jpeg_editor_light).performClick()
+            val exposure = view.requireViewById<Slider>(R.id.jpeg_editor_light_exposure_slider)
+            exposure.layout(0, 0, 400, 60)
+            touch(exposure, MotionEvent.ACTION_DOWN, 200f, 30f)
+            exposure.value = 0.5f
+            touch(exposure, MotionEvent.ACTION_UP, 200f, 30f)
+
+            val state = manager.saveFragmentInstanceState(editor)
+            editor.dismiss()
+            manager.executePendingTransactions()
+
+            val restored = JpegEditorDialog.create(folder, file)
+            restored.setInitialSavedState(state)
+            restored.showNow(manager, JpegEditorDialog.TAG)
+            val restoredView = restored.requireView()
+            await { restoredView.requireViewById<View>(R.id.jpeg_editor_loading).visibility == View.GONE }
+            assertTrue(restoredView.requireViewById<View>(R.id.jpeg_editor_light_controls).isVisible)
+            val restoredExposure = restoredView.requireViewById<Slider>(R.id.jpeg_editor_light_exposure_slider)
+            assertEquals(0.5f, restoredExposure.value, 0.001f)
+            restoredView.requireViewById<View>(R.id.jpeg_editor_light_done).performClick()
+            assertTrue(restoredView.requireViewById<View>(R.id.jpeg_editor_undo).isEnabled)
+            restored.dismiss()
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    private fun previewPixel(preview: ImageView, x: Int, y: Int): Int {
+        val drawable = requireNotNull(preview.drawable)
+        return (drawable as BitmapDrawable).bitmap.getPixel(x, y)
+    }
+
     private fun touch(view: View, action: Int, x: Float, y: Float) {
         val now = SystemClock.uptimeMillis()
         val event = MotionEvent.obtain(now, now, action, x, y, 0)
@@ -1127,6 +1332,13 @@ class MediaImporterTest {
 
     private fun writeTestJpeg(file: File) {
         val bitmap = Bitmap.createBitmap(64, 32, Bitmap.Config.ARGB_8888)
+        file.outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it)) }
+        bitmap.recycle()
+    }
+
+    private fun writeGrayJpeg(file: File, level: Int) {
+        val bitmap = Bitmap.createBitmap(64, 32, Bitmap.Config.ARGB_8888)
+        bitmap.eraseColor(Color.rgb(level, level, level))
         file.outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it)) }
         bitmap.recycle()
     }
